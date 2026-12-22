@@ -55,6 +55,7 @@ def archive_read(path):
 
 env.patch_dir = Path("bookshelf-mangapill-patch/patches").resolve().as_posix()
 env.attributes = attributes
+env.files = lambda p: lua.table_from(os.listdir(p))
 env.read = read
 env.write = write
 env.mkdirs = lambda p: Path(p).mkdir(parents=True, exist_ok=True) or True
@@ -74,7 +75,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     local function drain()
         local i = 0
         while #later > 0 do
-            i = i + 1; assert(i<100, "Queue never drained")
+            i = i + 1; assert(i<1000, "Queue never drained")
             table.remove(later,1)()
         end
     end
@@ -104,21 +105,33 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         isWidgetShown=function() return true end, show=function(_,d) dialog=d end,
         close=function(_,d) if d.onCloseWidget then d:onCloseWidget() end end}
     local widget = {new=function(_,t) return t end}
+    L["ui/widget/confirmbox"] = widget
+    local input
+    L["ui/widget/inputdialog"] = { new=function(_,t)
+        t.onShowKeyboard=function() end
+        t.getInputText=function() return input end
+        return t
+    end }
     L["ui/widget/container/inputcontainer"]=widget
     L["ui/widget/infomessage"], L["ui/widget/buttondialog"] = widget, widget
     L["apps/reader/readerui"] = {}
     L["ui/network/manager"] = {isConnected=function() return true end,
         runWhenOnline=function(_,fn) fn() end}
     G_reader_settings = { readSetting=function() return root end }
-    L["libs/libkoreader-lfs"] = {attributes=attributes}
+    L["libs/libkoreader-lfs"] = {attributes=attributes,dir=function(p)
+        local list,i=files(p),0
+        return function() i=i+1;return list[i] end
+    end}
     L.util = {readFromFile=read,writeToFile=function(data,path) return write(path,data) end,
         makePath=mkdirs,urlEncode=escape,
         htmlEntitiesToUtf8=unescape,getSafeFilename=function(t) return t end}
     L.rapidjson = {encode=encode,decode=decode}
-    L["ffi/util"] = {runInSubProcess=function(fn) fn(42); return 42 end,
+    local space = 999*1024*1024
+    L["ffi/util"] = {df=function() return space,space,space end,terminateSubProcess=function() end,
+        runInSubProcess=function(fn) fn(42); return 42 end,
         isSubProcessDone=function() return true end}
     L.socketutil = {set_timeout=function() end,reset_timeout=function() end}
-    L.docsettings = {updateLocation=function(old,new) assert(attributes(new) and not attributes(old)) end}
+    L.docsettings = {findSidecarFile=function() end,updateLocation=function(old,new) assert(attributes(new) and not attributes(old)) end}
     L["ffi/archiver"] = {
         Writer={new=function() local out, files = nil, {}
             return {open=function(_,p) out=p; return true end,setZipCompression=function() end,
@@ -136,6 +149,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     local list = '<a href="'..path..'"><div>A &amp; B</div><div>Other title</div></a>'
     local chapter = '<a href="'..ch..'">Group 3 Chapter 2.5</a>'
     local updates, bad, calls = false, false, 0
+    local imageCalls, extra, issued = 0, "", {}
     L["socket.http"] = {request=function(r)
         assert(r.redirect==false)
         calls = calls+1
@@ -145,10 +159,13 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         elseif r.url:find("search?q=A%20B",1,true) then
             data='<a href="'..path..'">'..cover..'</a>'..list..'<a href="/search?q=A&amp;page=2">Next</a>'
         elseif r.url=="https://mangapill.com"..path then
-            data=(updates and '<a href="/chapters/10-456/test-chapter-3">Chapter 3</a>' or "")..chapter
-        elseif r.url=="https://mangapill.com"..ch then
+            data=extra..(updates and '<a href="/chapters/10-456/test-chapter-3">Chapter 3</a>' or "")..chapter
+        elseif r.url:find("https://mangapill.com/chapters/10-",1,true) then
+            local id=r.url:match("/chapters/(%d+%-%d+)")
+            issued[id]=(issued[id] or 0)+1
             data='<img class="js-page" data-src="'..cdn..'page.jpg" alt="Page 1">'
         elseif r.url:find(cdn,1,true)==1 then
+            if r.url:find("page.jpg",1,true) then imageCalls=imageCalls+1 end
             data=bad and '<html>blocked</html>' or 'RIFF1234WEBPfixture'
         else error(r.url) end
         assert(r.sink(data)); return 1,200
@@ -200,6 +217,27 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     local cache = root.."/cache/bookshelf-mangapill"
     local store = dofile(patch_dir.."/mangapill/store.lua")(cache)
     assert(store.follows["10"] and store.find("10-123").keep)
+    -- Recover by ID if a restart lost the index write after a rename.
+    local savedEntry = store.files["10-123"]
+    store.files["10-123"] = nil
+    local recovered = store.locate(savedEntry.manga,savedEntry.chapter)
+    assert(recovered.recovered and recovered.keep and recovered.path==savedEntry.path)
+    store.files["10-123"] = savedEntry
+    -- KOReader completion sidecar, including an explicit reset to unread.
+    L.docsettings.findSidecarFile=function() return "test.lua" end
+    local status, pct = "reading", 0.98
+    L.docsettings.openSettingsFile=function()
+        return {readSetting=function(_,name)
+            if name=="summary" then return {status=status} end
+            if name=="percent_finished" then return pct end
+        end}
+    end
+    assert(not store.read("10-123"))
+    pct=0.99
+    assert(store.read("10-123"))
+    status="new"
+    assert(not store.read("10-123"))
+    L.docsettings.findSidecarFile=function() end
     store.limit=1
     local function tracked(key)
         local c = {key=key}
@@ -208,17 +246,100 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         store.keep({},c,dest,false)
         return dest
     end
-    local active,old,edited=tracked("10-4"),tracked("10-5"),tracked("10-6")
+    local active,old,edited=tracked("99-4"),tracked("99-5"),tracked("99-6")
     write(edited,"manually edited")
     store.trim(active)
     assert(attributes(active) and not attributes(old) and attributes(edited))
+    -- Finish chapter 3 in the temporary cache, then evict it. The read
+    -- baseline survives eviction and is independent of "Mark updates seen".
+    local m = results[1].mp
+    local function upload(id,n)
+        return '<a href="/chapters/10-'..id..'/test-chapter-'..n..'">Chapter '..n..'</a>'
+    end
+    extra=upload(11,11)..upload(10,10)..upload(9,9)..upload(88,8)..upload(8,8)..upload(7,7)
+        ..upload(6,6)..upload(5,5)..upload(45,4.5)..upload(44,4)..upload(4,4)
+    spec.refresh({},results[1].drill,function() end); drain()
+    local chapters=fetch({},results[1].drill)
+    local function findChapter(key)
+        for _,row in ipairs(spec.fetch({},results[1].drill,0,30)) do
+            if row.mp_chapter.key==key then return row end
+        end
+        error(key)
+    end
+    spec.open(findChapter("10-456"),ctx); click(1); drain()
+    bs.ui.document={file=opened}
+    bs.ui.doc_settings={readSetting=function(_,k) if k=="summary" then return {status="complete"} end end}
+    bs.ui.mangapill_events:onCloseDocument()
+    bs.ui.document=nil
+    assert(os.remove(opened))
+    local c4=findChapter("10-4")
+    spec.open(c4,ctx); click(1); drain()
+    local cached=opened
+    local function batch()
+        spec.folder_info(results[1])
+        click(#dialog.buttons)
+    end
+    local function range(value)
+        batch(); click(5); input=value; dialog.buttons[1][2].callback()
+    end
+    local function confirm()
+        assert(dialog.ok_callback,dialog.text)
+        dialog.ok_callback()
+    end
+    -- Fractional endpoints, custom amount and the preset menus.
+    range("4-4.5"); assert(dialog.text:find("Keep 2 chapters",1,true),dialog.text)
+    range("9-4"); assert(dialog.text:find("Enter a range"),dialog.text)
+    batch(); click(4); input="2"; dialog.buttons[1][2].callback()
+    assert(dialog.text:find("Keep 2 chapters",1,true),dialog.text)
+    batch(); click(2); assert(dialog.text:find("Keep 9 chapters",1,true),dialog.text)
+    batch(); click(3); assert(dialog.text:find("Keep 9 chapters",1,true),dialog.text)
+    local beforeBatch=imageCalls
+    batch(); click(1); assert(dialog.text:find("4 to fetch",1,true),dialog.text); confirm()
+    drain()
+    assert(not attributes(cached) and imageCalls==beforeBatch+4)
+    assert(not issued["10-44"] and issued["10-4"]==1 and issued["10-456"]==1)
+    assert(issued["10-45"]==1 and issued["10-7"]==1 and not issued["10-8"])
+    -- A separate upload of a saved chapter needs explicit confirmation.
+    spec.open(findChapter("10-44"),ctx); click(2); drain()
+    assert(dialog.ok_text=="Download another edition" and not issued["10-44"])
+    -- A single download is already in flight when the overlapping batch starts.
+    range("7-8")
+    local startBatch=dialog.ok_callback
+    spec.open(findChapter("10-8"),ctx); click(2)
+    startBatch(); drain()
+    assert(issued["10-7"]==1 and issued["10-8"]==1 and not issued["10-88"])
+    -- Pause after one complete chapter. Simulate a full restart with a new store.
+    batch(); click(6); confirm()
+    while not attributes(root.."/MangaPill/A & B - Chapter 9 [10-9].cbz") do
+        assert(#later>0,dialog.text); table.remove(later,1)()
+    end
+    batch(); assert(dialog.title:find("1 / 3",1,true),dialog.title); click(2); drain()
+    assert(issued["10-9"]==1 and not issued["10-10"])
+    bs.ui.mangapill_events=nil
+    dofile(patch_dir.."/2-bookshelf-mangapill.lua"); hook()
+    space=1024
+    batch(); click(1); drain()
+    assert(dialog.text:find("Low storage",1,true),dialog.text)
+    assert(not issued["10-10"] and issued["10-9"]==1)
+    space=999*1024*1024
+    batch(); click(1); drain()
+    assert(issued["10-9"]==1 and issued["10-10"]==1 and issued["10-11"]==1)
+    batch(); click(6)
+    assert(dialog.text:find("No new chapters",1,true),dialog.text)
+    -- Cancel an active transfer. Only its unfinished stage may be removed.
+    batch(); click(7); confirm(); batch(); click(3); drain()
+    assert(not attributes(root.."/bookshelf-mangapill.json.queue"))
+    batch(); click(7); confirm(); drain()
+    local done=imageCalls
+    batch(); click(7); assert(dialog.text:find("No new chapters",1,true),dialog.text)
+    assert(imageCalls==done and issued["10-4"]==1 and not issued["10-44"])
     bs.ui.mangapill_events:onExit()
     """)
     files = list((Path(tmp) / "MangaPill").glob("*.cbz"))
-    assert len(files) == 1 and not list(Path(tmp).rglob("*.part"))
-    with ZipFile(files[0]) as archive:
+    assert len(files) == 11 and not list(Path(tmp).rglob("*.part"))
+    with ZipFile(next(p for p in files if "[10-123]" in p.name)) as archive:
         assert archive.testzip() is None
         assert archive.read("0001.webp") == b"RIFF1234WEBPfixture"
         assert b"<Series>A &amp; B</Series>" in archive.read("ComicInfo.xml")
         assert b"<Number>2.5</Number>" in archive.read("ComicInfo.xml")
-    print("PASS", lua.eval("jit.version"), "registration, search, updates, CBZ, offline, cache safety")
+    print("PASS", lua.eval("jit.version"), "registration, search, updates, CBZ, offline, cache safety, batches, resume and deduplication")

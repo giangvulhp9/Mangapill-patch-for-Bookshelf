@@ -1,4 +1,4 @@
-return function(W, S)
+return function(W, S, makeBatch)
     local UI = require("ui/uimanager")
     local lfs = require("libs/libkoreader-lfs")
     local Network = require("ui/network/manager")
@@ -38,6 +38,8 @@ return function(W, S)
         end
         UI:show(d)
     end
+    local batch = makeBatch(W,S,pending,changed,menu,notice)
+    local getBook = batch.single
     local lastCheck, connected = 0, false
     local function online()
         -- isOnline() can do a DNS lookup on the UI thread, once per cover.
@@ -257,52 +259,10 @@ return function(W, S)
                 end,true)
             end)
         end}
+        actions[#actions+1] = {"Download chapters…",function() batch.show(m,chapters(m),loadSeries) end}
         menu(m.title,actions)
     end
 
-    local function getBook(book, ctx, keep)
-        local m, ch = book.mp, book.mp_chapter
-        local key = "book:"..ch.key
-        if pending[key] then notice("Chapter already queued"); return end
-        local old = S.find(ch.key)
-        if old and (old.keep or not keep) then ctx.open(old.path); return end
-        local dest = S.destination(m,ch,keep)
-        assert(not lfs.attributes(dest), "File already exists. Nothing overwritten.")
-        if old then
-            local reader = require("apps/reader/readerui").instance
-            assert(not (reader and reader.document and reader.document.file == old.path),
-                "Close this chapter before moving it to Downloads.")
-            assert(os.rename(old.path,dest))
-            S.keep(m,ch,dest,true)
-            changed()
-            require("docsettings").updateLocation(old.path,dest,false)
-            notice("Saved to "..dest)
-            return
-        end
-        Network:runWhenOnline(function()
-            if pending[key] then return end
-            pending[key] = true
-            local part = dest .. ".part"
-            notice("Preparing " .. ch.label .. "…")
-            W.submit(key, function()
-                return W.archive(m,ch,part,keep and 256*1024*1024 or S.limit)
-            end, function(result,err)
-                pending[key] = nil
-                changed()
-                if not result then notice(err); return end
-                if lfs.attributes(dest) or not os.rename(part,dest) then
-                    notice("Unable to save chapter. Check space and destination."); return
-                end
-                S.keep(m,ch,dest,keep)
-                S.trim(dest)
-                if not keep and ctx.open and UI:isWidgetShown(ctx.widget)
-                    and not require("apps/reader/readerui").instance then
-                    ctx.open(dest)
-                else notice(keep and "Saved to "..dest or "Chapter ready. Tap it to read.") end
-            end, part, false, 600)
-            changed()
-        end)
-    end
     local function options(book,ctx)
         local ch = book.mp_chapter
         if not ch then return false end
@@ -315,6 +275,9 @@ return function(W, S)
             if not entry or not entry.keep then
                 choices[#choices+1] = {"Download and keep",function() getBook(book,ctx,true) end}
             end
+            choices[#choices+1] = {"Download chapters…",function()
+                batch.show(book.mp,chapters(book.mp),loadSeries)
+            end}
             menu(book.title,choices)
         end
         return true
@@ -347,6 +310,9 @@ return function(W, S)
         else
             actions[2] = {id="keep",text="Download and keep",callback=action(true)}
         end
+        actions[3] = {id="batch",text="Download chapters…",callback=function()
+            batch.show(m,chapters(m),loadSeries)
+        end}
         return { description=book.description, facts={m.title, ch.label},
             actions_label="MangaPill", actions=actions, open=read, open_text="Read now" }
     end

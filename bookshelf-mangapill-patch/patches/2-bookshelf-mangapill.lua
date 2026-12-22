@@ -2,7 +2,7 @@
 local patch = require("userpatch")
 local logger = require("logger")
 local root = require("datastorage"):getPatchesDir() .. "/mangapill/"
-local spec, worker
+local spec, worker, store
 if type(patch.registerPatchPluginFunc) ~= "function" then
     logger.warn("MangaPill: KOReader user patch hook unavailable")
     return
@@ -20,14 +20,21 @@ local function register()
         local cache = require("datastorage"):getFullDataDir() .. "/cache/bookshelf-mangapill"
         assert(require("util").makePath(cache))
         worker = dofile(root .. "worker.lua")(parser, cache)
-        local store = dofile(root .. "store.lua")(cache)
-        spec = dofile(root .. "source.lua")(worker, store)
+        store = dofile(root .. "store.lua")(cache)
+        spec = dofile(root .. "source.lua")(worker, store, dofile(root .. "batch.lua"))
     end
     local ok, reason = bs:registerSource("mangapill", spec)
     if not ok then logger.warn("MangaPill registration failed", reason) end
     -- Register only an event listener, never a Plugin Manager entry.
     if ok and bs.ui and bs.ui.registerModule and not bs.ui.mangapill_events then
         local listener = require("ui/widget/container/inputcontainer"):new{
+            onCloseDocument=function()
+                local doc, ds = bs.ui.document, bs.ui.doc_settings
+                if doc and doc.file and ds then
+                    local saved, why = pcall(store.recordProgress, doc.file, ds)
+                    if not saved then logger.warn("MangaPill read status", why) end
+                end
+            end,
             onSuspend=worker.pause, onResume=worker.resume,
             onExit=worker.shutdown, onRestart=worker.shutdown,
             onPowerOff=worker.shutdown, onReboot=worker.shutdown,

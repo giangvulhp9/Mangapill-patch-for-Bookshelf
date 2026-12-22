@@ -55,14 +55,23 @@ return function(P, cache)
         return { ext=ext }
     end
 
+    -- Keep at least 100 MiB for the Kindle and space for ZIP headers.
+    local function space(stage, bytes)
+        local dir = stage:match("^(.*)/")
+        local _, _, available = ffiutil.df(dir)
+        assert(available, "Cannot check storage. Download stopped.")
+        assert(available > 101*MB + bytes, "Low storage. Free space before resuming.")
+    end
     function W.archive(m, ch, stage, maxBytes)
         assert(P.chapter(ch.path) == ch.key and ch.key:match("^%d+") == m.id)
+        space(stage, 0)
         local pages = P.pages(request(site .. ch.path, 4*MB))
         local archive = require("ffi/archiver")
         local zip = archive.Writer:new()
         assert(zip:open(stage, "zip"), "Cannot write temporary CBZ")
         local sizes, total = {}, 0
         local function add(name, bytes)
+            space(stage, #bytes)
             total = total + #bytes
             assert(total < maxBytes, "Chapter exceeds size limit")
             assert(zip:addFileFromMemory(name, bytes), "CBZ write failed. Check free space.")

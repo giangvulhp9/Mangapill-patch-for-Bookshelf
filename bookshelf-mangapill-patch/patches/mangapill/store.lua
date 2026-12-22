@@ -21,6 +21,47 @@ return function(cache)
     S.follows, S.files = state.follows, state.files
     function S.save() write(file, state) end
 
+    -- Keep the batch plan separate from the frequently updated download index.
+    local planFile = file .. ".queue"
+    function S.plan() return load(planFile) end
+    function S.setPlan(plan)
+        if plan then write(planFile, plan)
+        elseif lfs.attributes(planFile) then assert(os.remove(planFile)) end
+    end
+
+    state.read = state.read or {}
+    local function finished(ds)
+        local summary = ds:readSetting("summary") or {}
+        if summary.status == "complete" then return true end
+        if summary.status == "new" then return false end
+        local pct = tonumber(ds:readSetting("percent_finished"))
+        if pct then return pct >= 0.99 end
+    end
+    function S.recordProgress(path, settings)
+        for key, entry in pairs(state.files) do
+            if entry.path == path then
+                local done = finished(settings)
+                if done ~= nil and state.read[key] ~= done then
+                    state.read[key] = done
+                    S.save()
+                end
+                return
+            end
+        end
+    end
+    function S.read(key)
+        local entry = S.find(key)
+        if entry then
+            local DS = require("docsettings")
+            local path = DS:findSidecarFile(entry.path)
+            if path then
+                local done = finished(DS.openSettingsFile(path))
+                if done ~= nil then return done end
+            end
+        end
+        return state.read[key] == true
+    end
+
     local function chapterPath(id)
         assert(id:match("^%d+$"))
         return cache .. "/series-" .. id .. ".json"
@@ -64,12 +105,15 @@ return function(cache)
         assert(key:match("^%d+%-%d+$"))
         return cache .. "/read-" .. key .. ".cbz"
     end
+    local function savedDir()
+        local home = G_reader_settings:readSetting("home_dir") or require("device").home_dir
+        assert(home and home ~= "", "Set a KOReader home folder before saving.")
+        return home .. "/MangaPill"
+    end
     function S.destination(m, ch, keep)
         assert(ch.key:match("^%d+%-%d+$"))
         if not keep then return temporary(ch.key) end
-        local home = G_reader_settings:readSetting("home_dir") or require("device").home_dir
-        assert(home and home ~= "", "Set a KOReader home folder before saving.")
-        local dir = home .. "/MangaPill"
+        local dir = savedDir()
         assert(util.makePath(dir))
         return dir .. "/" .. util.getSafeFilename(m.title .. " - " .. ch.label, nil, 125)
             .. " [" .. ch.key .. "].cbz"
@@ -77,6 +121,32 @@ return function(cache)
     function S.find(key)
         local entry = state.files[key]
         if entry and lfs.attributes(entry.path, "mode") == "file" then return entry end
+    end
+    -- Recover downloads that landed before an interrupted index write. Only
+    -- consider this patch's ID suffix in its download directory. Never claim
+    -- an untracked temporary file for automatic cleanup.
+    function S.inventory()
+        local dir, found = savedDir(), {}
+        if lfs.attributes(dir,"mode") == "directory" then
+            for name in lfs.dir(dir) do
+                local key = name:match("%[(%d+%-%d+)%]%.cbz$")
+                if key then found[key] = dir .. "/" .. name end
+            end
+        end
+        return found
+    end
+    function S.locate(m, ch, inventory)
+        local entry = S.find(ch.key)
+        if entry and entry.keep then return entry end
+        local path = (inventory or S.inventory())[ch.key]
+        if path and lfs.attributes(path,"mode") == "file" then
+            return {path=path, keep=true, recovered=true}
+        end
+        if entry then return entry end
+        local temp = temporary(ch.key)
+        if lfs.attributes(temp,"mode") == "file" then
+            return {path=temp, keep=false, recovered=true}
+        end
     end
     function S.keep(m, ch, path, keep)
         local attr = assert(lfs.attributes(path))
