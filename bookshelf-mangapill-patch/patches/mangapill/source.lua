@@ -1,4 +1,4 @@
-return function(W, S, makeBatch)
+return function(W, S, makeBatch, makeLibrary, makeStorage)
     local UI = require("ui/uimanager")
     local lfs = require("libs/libkoreader-lfs")
     local Network = require("ui/network/manager")
@@ -39,6 +39,7 @@ return function(W, S, makeBatch)
         UI:show(d)
     end
     local batch = makeBatch(W,S,pending,changed,menu,notice)
+    local storage = makeStorage(makeLibrary(S,pending),menu,notice,changed,batch.input)
     local getBook = batch.single
     local lastCheck, connected = 0, false
     local function online()
@@ -234,7 +235,7 @@ return function(W, S, makeBatch)
         else loadList(drill, finish, true) end
     end
 
-    function spec.folder_info(rec)
+    function spec.folder_info(rec,ctx)
         local m = rec.mp or (rec.drill and rec.drill.manga)
         if not m then return end
         local data = chapters(m)
@@ -259,6 +260,7 @@ return function(W, S, makeBatch)
                 end,true)
             end)
         end}
+        actions[#actions+1] = {"Manage downloads…",function() storage.pill(m,ctx) end}
         actions[#actions+1] = {"Download chapters…",function() batch.show(m,chapters(m),loadSeries) end}
         menu(m.title,actions)
     end
@@ -278,6 +280,11 @@ return function(W, S, makeBatch)
             choices[#choices+1] = {"Download chapters…",function()
                 batch.show(book.mp,chapters(book.mp),loadSeries)
             end}
+            if entry then
+                choices[#choices+1] = {"Manage downloads…",function()
+                    storage.pill(book.mp,ctx,entry.path)
+                end}
+            end
             menu(book.title,choices)
         end
         return true
@@ -303,7 +310,7 @@ return function(W, S, makeBatch)
         local key = "book:" .. ch.key
         local read = action(false)
         local actions = {
-            {id="series",text="Series options",callback=function() spec.folder_info(book) end},
+            {id="series",text="Series options",callback=function() spec.folder_info(book,ctx) end},
         }
         if pending[key] then
             actions[2] = {id="cancel",text="Cancel download",callback=function() W.cancel(key) end}
@@ -313,14 +320,22 @@ return function(W, S, makeBatch)
         actions[3] = {id="batch",text="Download chapters…",callback=function()
             batch.show(m,chapters(m),loadSeries)
         end}
+        local entry=S.find(ch.key)
+        if entry then
+            local manage={id="manage_downloads",text="Manage downloads…",callback=function()
+                storage.pill(m,ctx,entry.path)
+            end}
+            if entry.keep then actions[2]=manage else actions[4]=manage end
+        end
         return { description=book.description, facts={m.title, ch.label},
             actions_label="MangaPill", actions=actions, open=read, open_text="Read now" }
     end
 
     function spec.local_detail(book, ctx)
         local key = book.filepath:match("/read%-(%d+%-%d+)%.cbz$")
+            or book.filepath:match("%[(%d+%-%d+)%]%.cbz$")
         local entry = key and S.find(key)
-        if not entry or entry.path ~= book.filepath or entry.keep then return end
+        if not entry or entry.path ~= book.filepath then return end
         return spec.detail({mp=entry.manga,mp_chapter=entry.chapter},ctx)
     end
 
@@ -332,6 +347,10 @@ return function(W, S, makeBatch)
             label=query, drill={query=query,label=query,search="MangaPill search"}}
         return true
     end
+    local installed,why = pcall(storage.install,search,function(m)
+        batch.show(m,chapters(m),loadSeries)
+    end)
+    if not installed then require("logger").warn("MangaPill Home actions unavailable",why) end
     spec.search_anywhere = search
     function spec.search_anywhere_text() return "Search MangaPill" end
     function spec.search(_,ctx)

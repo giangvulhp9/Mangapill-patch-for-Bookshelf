@@ -219,6 +219,7 @@ return function(W, S, pending, changed, menu, notice)
         UI:show(box)
         box:onShowKeyboard()
     end
+    B.input = input
     local function choose(m,data)
         local function preview(unread,limit,first,last)
             local items,saved,cached = selectChapters(m,data,unread,limit,first,last)

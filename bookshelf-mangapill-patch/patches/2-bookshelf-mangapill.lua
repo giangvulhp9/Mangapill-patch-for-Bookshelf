@@ -21,7 +21,8 @@ local function register()
         assert(require("util").makePath(cache))
         worker = dofile(root .. "worker.lua")(parser, cache)
         store = dofile(root .. "store.lua")(cache)
-        spec = dofile(root .. "source.lua")(worker, store, dofile(root .. "batch.lua"))
+        spec = dofile(root .. "source.lua")(worker, store, dofile(root .. "batch.lua"),
+            dofile(root .. "library.lua"), dofile(root .. "storage.lua"))
     end
     local ok, reason = bs:registerSource("mangapill", spec)
     if not ok then logger.warn("MangaPill registration failed", reason) end

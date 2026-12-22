@@ -49,17 +49,23 @@ return function(cache)
             end
         end
     end
+    function S.fileRead(filePath)
+        local DS = require("docsettings")
+        local path = DS:findSidecarFile(filePath)
+        if path then return finished(DS.openSettingsFile(path)) end
+    end
     function S.read(key)
         local entry = S.find(key)
         if entry then
-            local DS = require("docsettings")
-            local path = DS:findSidecarFile(entry.path)
-            if path then
-                local done = finished(DS.openSettingsFile(path))
-                if done ~= nil then return done end
-            end
+            local done = S.fileRead(entry.path)
+            if done ~= nil then return done end
         end
         return state.read[key] == true
+    end
+    -- Persist completion before any CBZ goes away, including after a restart.
+    function S.rememberRead(items)
+        for _,item in ipairs(items) do state.read[item.key]=item.read end
+        if #items>0 then S.save() end
     end
 
     local function chapterPath(id)
@@ -110,6 +116,7 @@ return function(cache)
         assert(home and home ~= "", "Set a KOReader home folder before saving.")
         return home .. "/MangaPill"
     end
+    S.savedDir = savedDir
     function S.destination(m, ch, keep)
         assert(ch.key:match("^%d+%-%d+$"))
         if not keep then return temporary(ch.key) end

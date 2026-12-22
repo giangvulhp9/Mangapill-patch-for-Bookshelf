@@ -35,7 +35,7 @@ def write(path, content, *_):
     return True
 
 
-def read(path):
+def read(path, *_):
     if Path(path).is_file():
         return Path(path).read_bytes().decode()
 
@@ -104,6 +104,13 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     L["ui/uimanager"] = {scheduleIn=function(_,_,fn) later[#later+1]=fn end,
         isWidgetShown=function() return true end, show=function(_,d) dialog=d end,
         close=function(_,d) if d.onCloseWidget then d:onCloseWidget() end end}
+    local function resetHome()
+        L["lib/bookshelf_widget"]={
+            _openGroupMenu=function() return "original" end,
+            _sourceFileDetail=function(self,book) return spec.local_detail(book,{widget=self}) end,
+        }
+    end
+    resetHome()
     local widget = {new=function(_,t) return t end}
     L["ui/widget/confirmbox"] = widget
     local input
@@ -127,7 +134,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         htmlEntitiesToUtf8=unescape,getSafeFilename=function(t) return t end}
     L.rapidjson = {encode=encode,decode=decode}
     local space = 999*1024*1024
-    L["ffi/util"] = {df=function() return space,space,space end,terminateSubProcess=function() end,
+    L["ffi/util"] = {realpath=function(p) return p end,df=function() return space,space,space end,terminateSubProcess=function() end,
         runInSubProcess=function(fn) fn(42); return 42 end,
         isSubProcessDone=function() return true end}
     L.socketutil = {set_timeout=function() end,reset_timeout=function() end}
@@ -316,6 +323,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     batch(); assert(dialog.title:find("1 / 3",1,true),dialog.title); click(2); drain()
     assert(issued["10-9"]==1 and not issued["10-10"])
     bs.ui.mangapill_events=nil
+    resetHome()
     dofile(patch_dir.."/2-bookshelf-mangapill.lua"); hook()
     space=1024
     batch(); click(1); drain()
@@ -333,7 +341,134 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     local done=imageCalls
     batch(); click(7); assert(dialog.text:find("No new chapters",1,true),dialog.text)
     assert(imageCalls==done and issued["10-4"]==1 and not issued["10-44"])
-    bs.ui.mangapill_events:onExit()
+    function storageTests()
+        local home=L["lib/bookshelf_widget"]
+        local function tap(label)
+            for i,row in ipairs(dialog.buttons or {}) do
+                if row[1].text:find(label,1,true) then click(i); return end
+            end
+            error("Missing "..label.." in "..tostring(dialog.title or dialog.text))
+        end
+        local function manage()
+            spec.folder_info(results[1],ctx)
+            tap("Manage downloads")
+        end
+        local function chapterFile(id)
+            return findChapter("10-"..id).filepath
+        end
+        local c3,c4,c45,c9=chapterFile(456),chapterFile(4),chapterFile(45),chapterFile(9)
+        local unrelated=root.."/MangaPill/Unknown [10-999].cbz"
+        write(unrelated,"Untracked")
+        assert(home:_openGroupMenu({books={{filepath=unrelated}}},"series")=="original")
+        assert(home:_openGroupMenu({books={{filepath=c4}},source_nav=true},"series")=="original")
+        home:_openGroupMenu({books={{filepath=c3},{filepath=c4}},series_name="A & B"},"series")
+        assert(#dialog.buttons==3)
+        tap("Manage downloads")
+        assert(dialog.title:find("MangaPill",1,true) and dialog.title:find("1 read",1,true),dialog.title)
+        tap("Keep latest 10")
+        assert(dialog.text:find("delete 1 file",1,true) and attributes(chapterFile(123)),dialog.text)
+        -- If a newer file becomes protected, the keep-10 rule is rechecked.
+        L["apps/reader/readerui"].instance={document={file=c4}}
+        confirm()
+        assert(dialog.text:find("Skipped 1",1,true) and attributes(chapterFile(123)))
+        L["apps/reader/readerui"].instance=nil
+        -- Dismiss the next confirmation without approving anything.
+        manage(); tap("Delete read"); assert(dialog.ok_callback)
+        manage(); tap("Delete all downloads")
+        assert(dialog.text:find("delete 11 files",1,true),dialog.text)
+        assert(attributes(c3) and attributes(c45))
+        local queueFile=root.."/bookshelf-mangapill.json.queue"
+        write(queueFile,encode({manga=m,items={}}))
+        confirm()
+        assert(dialog.text:find("pending batch",1,true) and attributes(c3),dialog.text)
+        assert(os.remove(queueFile))
+        local metadata=c3..".progress"
+        write(metadata,"keep my bookmarks")
+        manage(); tap("Delete read"); confirm(); drain()
+        assert(not attributes(c3) and attributes(c4) and read(metadata)=="keep my bookmarks")
+        local check=dofile(patch_dir.."/mangapill/store.lua")(cache)
+        assert(check.follows["10"] and check.read("10-456") and not check.files["10-456"])
+        batch();click(6);assert(dialog.text:find("No new",1,true),dialog.text)
+        manage();tap("Delete chapter range");input="4.5-4.5";dialog.buttons[1][2].callback()
+        assert(dialog.text:find("4.5",1,true));confirm();drain()
+        assert(not attributes(c45) and attributes(c4))
+        manage();tap("Select files");click(1);tap("Next page");click(1);tap("Review selection (2)")
+        assert(dialog.text:find("delete 2 files",1,true),dialog.text)
+        local picked1,picked2=chapterFile(123),chapterFile(8)
+        assert(attributes(picked1) and attributes(picked2))
+        confirm();drain()
+        assert(not attributes(picked1) and not attributes(picked2) and attributes(c4))
+        -- A concurrent edit after a single-file preview must not be touched.
+        local fileCard=home:_sourceFileDetail({filepath=c9})
+        assert(fileCard.actions[2].id=="manage_downloads")
+        fileCard.actions[2].callback(); tap("Delete this file")
+        write(c9,"user replacement")
+        confirm();drain()
+        assert(read(c9)=="user replacement" and dialog.text:find("Skipped 1",1,true),dialog.text)
+        spec.open(findChapter("10-45"),ctx);click(1);drain()
+        local temp=opened
+        assert(attributes(temp))
+        manage();tap("Clear temporary");confirm();drain()
+        assert(not attributes(temp) and attributes(c4))
+        manage();tap("Delete all downloads")
+        L["apps/reader/readerui"].instance={document={file=c4}}
+        confirm();drain()
+        assert(attributes(c4) and attributes(c9) and attributes(unrelated))
+        assert(not attributes(root.."/MangaPill/A & B - Chapter 11 [10-11].cbz"))
+        L["apps/reader/readerui"].instance=nil
+        -- Same title, three owners. Old Rakuyomi data works without a plugin.
+        local dir=root.."/rakuyomi/downloads"
+        mkdirs(dir)
+        local rak=dir.."/abc.cbz"
+        local side=dir.."/custom_metadata.lua"
+        local raw='-- Generated by rakuyomi-link v1\nreturn { doc_props = {}, custom_props = {\n'
+            ..'    title = "Ch. 4",\n    series = "A & B",\n    series_index = "4",\n} }\n'
+        L["ffi/sha2"]={sha256=function(s) return s==raw and "ok" or "invalid" end}
+        write(rak,"old");write(side,raw)
+        local ledger=root.."/rakuyomi-link.json"
+        write(ledger,encode({version=1,entries={[rak]={target=side,digest="ok"}}}))
+        local md=root.."/MangaDex"
+        mkdirs(md)
+        local vol,one=md.."/v1.cbz",md.."/ch.cbz"
+        write(vol,"volume");write(one,"chapter")
+        local v={path=vol,manga_id="md",volume=1,chapters={{id="inside"}}}
+        local c={path=one,manga_id="md",chapter=4}
+        local forgotten={}
+        local outside=root.."/Elsewhere.cbz"
+        write(outside,"unrelated")
+        local foreign={path=outside,manga_id="md",chapter=6}
+        L["lib/bookshelf_mangadex_store"]={
+            downloadByPath=function(p) if p==one then return "c",c elseif p==outside then return "x",foreign end end,
+            volumeByPath=function(p) if p==vol then return "v",v end end,
+            downloadDir=function() return md end,dl_manga={md={title="A & B"}},
+            downloadedManga=function() return {{manga={id="md"},chapters={c,foreign},volumes={v}}} end,
+            finishedHere=function() return false end,
+            forgetIfGone=function(p) assert(not attributes(p));forgotten[p]=true end,
+        }
+        home:_openGroupMenu({books={{filepath=c4},{filepath=rak},{filepath=one}}},"series")
+        assert(#dialog.buttons==5)
+        tap("Rakuyomi");tap("Delete all downloads");write(side,"edited")
+        confirm();assert(attributes(rak))
+        write(side,raw)
+        home._expandSourceNav=function(_,rec) nav=rec.drill end
+        nav=nil
+        home:_openGroupMenu({books={{filepath=rak}}},"series")
+        tap("Find on MangaPill")
+        assert(nav.query=="A & B" and attributes(rak))
+        home:_sourceFileDetail({filepath=rak}).actions[1].callback()
+        tap("Delete this file");confirm()
+        assert(not attributes(rak) and attributes(c4) and attributes(one) and read(side)==raw)
+        home:_openGroupMenu({source_nav=true,md_manga="md",downloaded=true,title="A & B"})
+        tap("Manage downloads")
+        tap("Delete chapter range");input="1-9";dialog.buttons[1][2].callback()
+        confirm()
+        assert(forgotten[one] and not attributes(one) and attributes(vol))
+        home:_sourceFileDetail({filepath=vol}).actions[1].callback()
+        tap("Delete all downloads");assert(dialog.text:find("WHOLE volumes",1,true))
+        confirm();drain()
+        assert(forgotten[vol] and not attributes(vol) and attributes(c4) and attributes(unrelated) and attributes(outside))
+        bs.ui.mangapill_events:onExit()
+    end
     """)
     files = list((Path(tmp) / "MangaPill").glob("*.cbz"))
     assert len(files) == 11 and not list(Path(tmp).rglob("*.part"))
@@ -342,4 +477,5 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         assert archive.read("0001.webp") == b"RIFF1234WEBPfixture"
         assert b"<Series>A &amp; B</Series>" in archive.read("ComicInfo.xml")
         assert b"<Number>2.5</Number>" in archive.read("ComicInfo.xml")
-    print("PASS", lua.eval("jit.version"), "registration, search, updates, CBZ, offline, cache safety, batches, resume and deduplication")
+    env.storageTests()
+    print("PASS", lua.eval("jit.version"), "registration, search, updates, CBZ, offline, cache safety, batches, resume, deduplication and storage across all three sources")

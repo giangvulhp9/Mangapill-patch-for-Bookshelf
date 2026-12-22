@@ -1,16 +1,16 @@
-# MangaPill shelf for Bookshelf · 0.2.0 preview
+# MangaPill shelf for Bookshelf · 0.3.0 preview
 
 A KOReader user patch. It registers an independent Bookshelf source named **MangaPill**. It does not install another plugin, require Rakuyomi, replace MangaDex, or use a MangaDex or MangaPill account.
 
 ## Install on Kindle
 
 1. Use a KOReader build with user patches enabled and Bookshelf with Shelf Source API v1. This preview targets Bookshelf 6.9.0. Back up your settings before testing.
-2. Exit KOReader. Open the patch ZIP. Merge the included **patches** folder into **koreader/**. Keep all existing unrelated patches. The two relevant paths are `koreader/patches/2-bookshelf-mangapill.lua` and `koreader/patches/mangapill/` containing five Lua files including `batch.lua`. Avoid a second nested patches folder.
+2. Exit KOReader. Open the patch ZIP. Merge the included **patches** folder into **koreader/**. Keep all existing unrelated patches. The two relevant paths are `koreader/patches/2-bookshelf-mangapill.lua` and `koreader/patches/mangapill/` containing seven Lua files including `library.lua` and `storage.lua`. Avoid a second nested patches folder.
 3. Restart KOReader, connect Wi-Fi and open Bookshelf. Add a shelf, choose **Source / grouping → MangaPill → Recent chapters**. Use the shelf’s search icon to search MangaPill. Try **One Piece** or another title you know. The shelf uses the existing Bookshelf layout. Series boxes can show members after loading a series.
 4. Tap a series to see its chapter list, newest first. Use Bookshelf's normal open gesture for a chapter. Use **Read now** for a temporary CBZ or **Download and keep** for a permanent one. Check that the correct file opens, pages are in order and reopening resumes properly. Only access and save content you are authorized to use.
 5. Long-press a series and choose **Follow**. Add separate **Following**, **New chapters**, or **Downloads** shelves with the same source picker. Pull down on Following or New chapters to check for updates. Choose **Mark updates seen** in the series menu when caught up. The baseline is the newest chapter at follow time or the last manual acknowledgement. This is independent of KOReader's book progress.
 
-**Upgrading from 0.1.0** — Exit KOReader and merge the new **patches** folder as in step 2. Update the MangaPill loader and its five modules together. Keep your existing settings, cache and downloads. Your shelves carry over.
+**Upgrading from 0.1.0 or 0.2.0** — Exit KOReader and merge the new **patches** folder as in step 2. Update the MangaPill loader and its seven modules together. Keep your existing settings, cache and downloads. Your shelves carry over.
 
 ## Download chapters from a series
 
@@ -25,6 +25,23 @@ A KOReader user patch. It registers an independent Bookshelf source named **Mang
 - A batch keeps one upload per chapter number in each series. Fractional chapters stay separate. Specials without a number use their MangaPill ID. If you select a different upload individually and the patch already tracks a local copy, it asks before fetching another edition.
 - The patch checks its download index and the ID suffix in the current MangaPill download folder. It waits for matching transfers and moves an unchanged temporary copy instead of downloading it again. It cannot reliably identify unrelated files from other apps or files moved outside the folder.
 - Unread selections use local KOReader chapter progress. A completed status or at least 99% progress counts as read. An explicit new status counts as unread. The patch records progress on close so it can remember finished chapters after cache cleanup. **Mark updates seen** affects only the update indicator.
+
+## Manage storage from Bookshelf Home
+
+- Long-press a MangaPill series and choose **Manage downloads…**. For a local series on Home, choose the source you want to manage. **Bookshelf options…** opens the original series menu. For a single chapter, long-press the chapter, open its source tab and choose **Manage downloads… → Delete this file…**.
+- **Delete read chapters…** uses KOReader completion or at least 99% progress. **Mark updates seen** never selects files for deletion. For MangaDex, a locally stored finished flag can also count when the file has no progress.
+- **Select files…** lets you mark files across multiple pages. Use **Review selection** to check the counts. **Delete chapter range…** includes both endpoints and excludes whole volumes. **Keep latest 10 chapters…** keeps the ten highest distinct saved chapter numbers, including alternate uploads of those numbers. It leaves temporary files and unnumbered specials alone. It can delete older unread chapters.
+- **Clear temporary copies…** only targets temporary reading copies. **Delete all downloads…** includes temporary copies and unread files. It applies to the full series in the selected source, even if Home is filtered.
+- Review the source, title, estimated file size and unread count. **Delete** permanently removes the confirmed CBZs. Tap **Cancel** to leave everything in place. The patch keeps KOReader sidecars and follows. Exact page recovery depends on reopening the same edition and path. KOReader history follows your normal deletion preferences.
+- Close any open chapter first. The manager skips open files and rechecks ownership, file size and modification time after confirmation. For MangaPill, finish or cancel a pending batch for that series before cleanup. A paused batch still counts. No automatic deletion of permanent downloads is enabled.
+
+## Moving on from other sources
+
+Long-press an older recognized series on Home and choose **Find on MangaPill**. Select the correct result and follow it. Check chapter numbers and save a range starting where you left off. No accounts, files or progress are transferred between sources. The patch cannot detect duplicate chapters across sources.
+
+- **Rakuyomi** and **Bookshelf–Rakuyomi Link** can be disabled. Keep the old downloads, generated sidecars, the Link record in `koreader/settings/rakuyomi-link.json` and any custom storage path in Rakuyomi settings. The manager uses the exact series name in verified Link metadata. If two old series share a name, review individual files carefully. Files without a matching Link record and unchanged generated metadata stay outside this manager.
+- **MangaDex** files must be indexed by Bookshelf and inside the current MangaDex download folder. A volume is one file. Deleting it removes every chapter in the volume. The confirmation flags whole volumes. **Keep latest 10 chapters…** is unavailable for lists containing volumes. **MangaDex options…** opens the original menu.
+- The Home menu integration targets Bookshelf 6.9.0. On incompatible builds, use the MangaPill series menu to manage MangaPill files. After a change, refresh Home if a stale cover remains.
 
 ## Storage and operation
 
@@ -46,6 +63,6 @@ A KOReader user patch. It registers an independent Bookshelf source named **Mang
 
 ## Validation
 
-Run `python tests/mangapill.py` from the repository root with Python and `lupa==2.9`. This uses LuaJIT and simulated KOReader widgets, networking, process scheduling and archive APIs. It checks registration, search, local follows, update counts, image failures, CBZ metadata, offline reopening, cache protection, chapter selection, duplicate uploads, overlapping transfers, low storage, cancellation and restart recovery. The tests count image requests and verify that repeating a completed series fetches no additional pages. It does not contact MangaPill.
+Run `python tests/mangapill.py` from the repository root with Python and `lupa==2.9`. This uses LuaJIT and simulated KOReader widgets, networking, process scheduling and archive APIs. It checks registration, search, local follows, update counts, image failures, CBZ metadata, offline reopening, cache protection, chapter selection, duplicate uploads, overlapping transfers, low storage, cancellation and restart recovery. The tests count image requests and verify that repeating a completed series fetches no additional pages. Storage tests cover all three sources with disposable files, confirmation, changed files, open chapters, out-of-folder entries, volumes, retained completion and the MangaPill search shortcut. The test suite does not contact MangaPill.
 
 Desktop checks also exercised the parser against public HTML and checked the response headers for sample images. No physical Kindle or full live chapter download was tested. Test a small batch on your device first.

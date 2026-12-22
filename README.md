@@ -4,13 +4,19 @@ Search MangaPill, follow series and read chapters in KOReader’s Bookshelf. Thi
 
 ## Install or update
 
-This **v0.2.0 preview** targets Bookshelf 6.9.0. Enable user patches in KOReader and make sure Bookshelf is installed.
+This **v0.3.0 preview** targets Bookshelf 6.9.0. Enable user patches in KOReader and make sure Bookshelf is installed.
 
-1. [Get the MangaPill patch ZIP](./bookshelf-mangapill-patch-0.2.0.zip). On GitHub, click **Download raw file**.
+1. [Get the MangaPill patch ZIP](./bookshelf-mangapill-patch-0.3.0.zip). On GitHub, click **Download raw file**.
 2. Exit KOReader and unzip the download. Merge the included `patches` folder into `koreader/`. The loader should be at `koreader/patches/2-bookshelf-mangapill.lua`, with the modules in `koreader/patches/mangapill/`.
 3. Restart KOReader and connect to Wi-Fi.
 
-**Upgrading from v0.1.0?** Replace only the MangaPill patch files. Keep your settings, shelves and downloads.
+**Upgrading from v0.1.0 or v0.2.0?** Replace only the MangaPill patch files. Keep your settings, shelves and downloads.
+
+## Switching to MangaPill
+
+You can use just **Recent chapters**, **Following** and **Downloads**. On Bookshelf Home, long-press an older linked Rakuyomi or downloaded MangaDex series and choose **Find on MangaPill**. Open the matching result, long-press its cover and choose **Follow**.
+
+Check where you left off. Use **Chapter range** for your first download if you already have earlier chapters from another source. Reading progress and duplicate checks are separate for each source.
 
 ## Read your first chapter
 
@@ -38,6 +44,16 @@ Pull down on **Following** or **New chapters** to check for updates. **Mark upda
 3. Review the counts and tap **Start batch**. Keep KOReader open. Reopen **Download chapters…** to check progress, pause, resume or cancel. Completed chapters stay saved.
 
 Batches skip saved chapters, reuse unchanged temporary copies and keep one upload per chapter number. The patch may miss files from other apps or files you moved. It pauses when space runs low to help keep 100 MiB free.
+
+## Free up space
+
+1. Long-press a series on **Bookshelf Home** or a MangaPill shelf and choose **Manage downloads**. If you see several sources, choose one.
+2. Choose **Delete read chapters** to keep unread files. You can also select files, enter a chapter range, keep the latest 10 saved chapters, clear temporary copies or delete all downloads for that series.
+3. Check the file count, unread count and estimated space. Tap **Delete** only when ready. Deletion is permanent. The patch keeps your reading metadata and follows.
+
+For one chapter, long-press it, open its source tab and choose **Manage downloads → Delete this file**. Finish or cancel any pending batch for that series first.
+
+**Keeping older downloads?** Keep the old Rakuyomi files, Link metadata and `rakuyomi-link.json` so the patch can identify them. You can disable Rakuyomi and Link. Neither plugin needs to run.
 
 See the [detailed guide](./bookshelf-mangapill-patch/README.md) for storage locations, troubleshooting and removal. Desktop tests passed. Kindle testing is still pending for this version.
 
