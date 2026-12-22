@@ -1,16 +1,45 @@
-# Mangapill patch for Bookshelf
+# MangaPill for Bookshelf
 
-A KOReader user patch that adds MangaPill as a Bookshelf source. Search manga, follow series locally, check for updates and choose temporary reading or saved CBZ chapters. No extra plugin or account is required.
+Search MangaPill, follow series and read chapters in KOReader’s Bookshelf. This user patch works alongside MangaDex. You don’t need Rakuyomi, an account or another plugin.
 
-## Install the 0.2.0 preview
+## Install or update
 
-[Download the patch ZIP](./bookshelf-mangapill-patch-0.2.0.zip) and merge its **patches** folder into **koreader/**. Restart KOReader, then choose **Add shelf > Source / grouping > MangaPill** in Bookshelf.
+This **v0.2.0 preview** targets Bookshelf 6.9.0. Enable user patches in KOReader and make sure Bookshelf is installed.
 
-Already using 0.1.0? Exit KOReader, merge the new **patches** folder and update just the MangaPill files. Keep your settings, shelves and saved CBZs.
+1. [Get the MangaPill patch ZIP](./bookshelf-mangapill-patch-0.2.0.zip). On GitHub, click **Download raw file**.
+2. Exit KOReader and unzip the download. Merge the included `patches` folder into `koreader/`. The loader should be at `koreader/patches/2-bookshelf-mangapill.lua`, with the modules in `koreader/patches/mangapill/`.
+3. Restart KOReader and connect to Wi-Fi.
 
-Long-press a series and choose **Download chapters…**. Select the next 5, 10 or 20 unread chapters, a custom count, a range, all unread chapters or the entire series. Check the preview before starting. Batches skip saved chapters and move cached copies into Downloads. Reopen the menu to check progress, pause, resume or cancel.
+**Upgrading from v0.1.0?** Replace only the MangaPill patch files. Keep your settings, shelves and downloads.
 
-Read the [installation guide](./bookshelf-mangapill-patch/README.md) for storage, troubleshooting and removal. This preview targets Bookshelf 6.9.0. Desktop tests passed. Physical Kindle testing is still pending.
+## Read your first chapter
+
+1. Open Bookshelf and choose **Add shelf → Source / grouping → MangaPill → Recent chapters**.
+2. Tap the search icon, enter a title and tap a series cover. Chapters appear newest first.
+3. Tap a chapter. Choose **Read now** to open a temporary copy or **Download and keep** to save it for offline reading. Both options download the whole chapter before you can read it.
+
+## Choose your shelves
+
+Start with **Recent chapters**. Add any other shelf you want using the same MangaPill menu.
+
+| Shelf | What it shows |
+| --- | --- |
+| **Recent chapters** | Recent releases across MangaPill. Search here to find a series. |
+| **Following** | Series you follow. Long-press a series cover and choose **Follow**. |
+| **New chapters** | Updates since you followed a series or last chose **Mark updates seen**. |
+| **Downloads** | Chapters you saved with this patch. You can read them offline. |
+
+Pull down on **Following** or **New chapters** to check for updates. **Mark updates seen** clears the update indicator without changing your reading progress.
+
+## Download several chapters
+
+1. Long-press a series cover and choose **Download chapters…**.
+2. Try **Next 5 unread** if space is limited. You can also choose 10, 20, a custom count, a range such as `10-25`, **All unread** or **Entire series**.
+3. Review the counts and tap **Start batch**. Keep KOReader open. Reopen **Download chapters…** to check progress, pause, resume or cancel. Completed chapters stay saved.
+
+Batches skip saved chapters, reuse unchanged temporary copies and keep one upload per chapter number. The patch may miss files from other apps or files you moved. It pauses when space runs low to help keep 100 MiB free.
+
+See the [detailed guide](./bookshelf-mangapill-patch/README.md) for storage locations, troubleshooting and removal. Desktop tests passed. Kindle testing is still pending for this version.
 
 ## Development
 
