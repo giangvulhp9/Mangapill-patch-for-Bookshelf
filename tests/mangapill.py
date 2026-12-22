@@ -300,10 +300,18 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     assert(dialog.text:find("Keep 2 chapters",1,true),dialog.text)
     batch(); click(2); assert(dialog.text:find("Keep 9 chapters",1,true),dialog.text)
     batch(); click(3); assert(dialog.text:find("Keep 9 chapters",1,true),dialog.text)
+    -- KOReader 2026.07 and earlier return only total and free bytes.
+    local ffiutil=L["ffi/util"]
+    local total=4096*1024*1024
+    local function twoValues(dir)
+        assert(dir==root.."/MangaPill",dir)
+        return total,space
+    end
+    ffiutil.df=twoValues
     local beforeBatch=imageCalls
     batch(); click(1); assert(dialog.text:find("4 to fetch",1,true),dialog.text); confirm()
     drain()
-    assert(not attributes(cached) and imageCalls==beforeBatch+4)
+    assert(not attributes(cached) and imageCalls==beforeBatch+4,dialog.text)
     assert(not issued["10-44"] and issued["10-4"]==1 and issued["10-456"]==1)
     assert(issued["10-45"]==1 and issued["10-7"]==1 and not issued["10-8"])
     -- A separate upload of a saved chapter needs explicit confirmation.
@@ -325,13 +333,40 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     bs.ui.mangapill_events=nil
     resetHome()
     dofile(patch_dir.."/2-bookshelf-mangapill.lua"); hook()
+    local function expectPause(probe,reason)
+        ffiutil.df=probe
+        batch(); click(1); drain()
+        assert(dialog.text:find(reason,1,true),dialog.text)
+        assert(not issued["10-10"] and issued["10-9"]==1)
+        assert(attributes(root.."/bookshelf-mangapill.json.queue"))
+    end
     space=1024
-    batch(); click(1); drain()
-    assert(dialog.text:find("Low storage",1,true),dialog.text)
-    assert(not issued["10-10"] and issued["10-9"]==1)
+    expectPause(twoValues,"Low storage")
     space=999*1024*1024
+    -- Never substitute free for a low or zero user-available count.
+    expectPause(function() return total,space,0 end,"Low storage")
+    expectPause(function() return total,space,101*1024*1024 end,"Low storage")
+    expectPause(function() return nil,"statvfs unavailable" end,"statvfs unavailable")
+    assert(dialog.text:find(root.."/MangaPill",1,true))
+    expectPause(function() error("query failed") end,"query failed")
+    expectPause(function() return 0,0 end,"Invalid free-space report")
+    expectPause(function() return total,space,"bad" end,"Invalid free-space report")
+    -- The first page no longer fits after the metadata was written.
+    local probes=0
+    ffiutil.df=function()
+        probes=probes+1
+        if probes==3 then return total,space,101*1024*1024+1 end
+        return total,space,space-1024
+    end
     batch(); click(1); drain()
-    assert(issued["10-9"]==1 and issued["10-10"]==1 and issued["10-11"]==1)
+    assert(probes==3 and dialog.text:find("Low storage",1,true),dialog.text)
+    local interrupted=root.."/MangaPill/A & B - Chapter 10 [10-10].cbz"
+    assert(not attributes(interrupted) and not attributes(interrupted..".part"))
+    assert(attributes(root.."/bookshelf-mangapill.json.queue"))
+    assert(issued["10-9"]==1 and issued["10-10"]==1 and not issued["10-11"])
+    ffiutil.df=function() return total,space,space-1024 end
+    batch(); click(1); drain()
+    assert(issued["10-9"]==1 and issued["10-10"]==2 and issued["10-11"]==1)
     batch(); click(6)
     assert(dialog.text:find("No new chapters",1,true),dialog.text)
     -- Cancel an active transfer. Only its unfinished stage may be removed.

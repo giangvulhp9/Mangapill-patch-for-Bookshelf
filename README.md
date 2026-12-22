@@ -4,13 +4,15 @@ Search MangaPill, follow series and read chapters in KOReader’s Bookshelf. Thi
 
 ## Install or update
 
-This **v0.3.0 preview** targets Bookshelf 6.9.0. Enable user patches in KOReader and make sure Bookshelf is installed.
+This **v0.3.1 preview** targets Bookshelf 6.9.0. Enable user patches in KOReader and make sure Bookshelf is installed.
 
-1. [Get the MangaPill patch ZIP](./bookshelf-mangapill-patch-0.3.0.zip). On GitHub, click **Download raw file**.
+1. [Get the MangaPill patch ZIP](./bookshelf-mangapill-patch-0.3.1.zip). On GitHub, click **Download raw file**.
 2. Exit KOReader and unzip the download. Merge the included `patches` folder into `koreader/`. The loader should be at `koreader/patches/2-bookshelf-mangapill.lua`, with the modules in `koreader/patches/mangapill/`.
 3. Restart KOReader and connect to Wi-Fi.
 
-**Upgrading from v0.1.0 or v0.2.0?** Replace only the MangaPill patch files. Keep your settings, shelves and downloads.
+**Upgrading from an earlier preview?** Replace only the MangaPill patch files. Keep your settings, shelves and downloads.
+
+**Batch paused with “Cannot check storage”?** v0.3.1 fixes a compatibility issue with older KOReader storage reports. After updating, long-press a series and choose **Download chapters… → Resume missing chapters**. Already saved chapters are skipped.
 
 ## Switching to MangaPill
 

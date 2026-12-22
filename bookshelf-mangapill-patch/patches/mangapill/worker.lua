@@ -58,9 +58,23 @@ return function(P, cache)
     -- Keep at least 100 MiB for the Kindle and space for ZIP headers.
     local function space(stage, bytes)
         local dir = stage:match("^(.*)/")
-        local _, _, available = ffiutil.df(dir)
-        assert(available, "Cannot check storage. Download stopped.")
-        assert(available > 101*MB + bytes, "Low storage. Free space before resuming.")
+        if not dir or lfs.attributes(dir,"mode") ~= "directory" then
+            error("Download folder missing: "..tostring(dir), 0)
+        end
+        -- Older KOReader builds return (total, free). Newer ones add
+        -- available, which excludes reserved blocks and may be zero.
+        local ok, total, free, available = pcall(ffiutil.df, dir)
+        if available == nil then available = free end
+        if not ok or type(total) ~= "number" or not (total > 0)
+            or type(available) ~= "number" or not (available >= 0 and available <= total) then
+            local reason = not ok and tostring(total)
+                or (type(free) == "string" and free) or "Invalid free-space report"
+            error("Cannot check storage for "..dir.."\n"..reason, 0)
+        end
+        if available <= 101*MB + bytes then
+            error(string.format("Low storage (%.1f MiB available). Free space before resuming.",
+                available/MB), 0)
+        end
     end
     function W.archive(m, ch, stage, maxBytes)
         assert(P.chapter(ch.path) == ch.key and ch.key:match("^%d+") == m.id)
