@@ -1,4 +1,4 @@
-return function(W, S, makeBatch, makeLibrary, makeStorage)
+return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, installBadges)
     local UI = require("ui/uimanager")
     local lfs = require("libs/libkoreader-lfs")
     local Network = require("ui/network/manager")
@@ -38,7 +38,7 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
         end
         UI:show(d)
     end
-    local batch = makeBatch(W,S,pending,changed,menu,notice)
+    local batch = makeBatch(W,S,pending,changed,menu,notice,makeProgress(menu))
     local storage = makeStorage(makeLibrary(S,pending),menu,notice,changed,batch.input)
     local getBook = batch.single
     local lastCheck, connected = 0, false
@@ -49,7 +49,7 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
         end
         return connected
     end
-    local function request(key, work, cb, force)
+    local function request(key, work, cb, force, low)
         if pending[key] or (failed[key] and not force) then return false end
         pending[key], failed[key] = true, nil
         W.submit(key, work, function(data, err)
@@ -57,25 +57,89 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
             local ok, why = pcall(cb, data, err)
             if not ok then failed[key] = tostring(why); notice(why) end
             changed()
-        end)
+        end,nil,low)
         return true
     end
     local function chapters(m)
         if series[m.id] == nil then series[m.id] = S.series(m.id) or false end
         return series[m.id] or nil
     end
-    local function loadSeries(m, done, force)
+    local listeners={}
+    local function loadSeries(m, done, force, low)
         local key = "series:" .. m.id
+        -- A tap, follow or download during a badge lookup shares the request.
+        if pending[key] then
+            if done then table.insert(listeners[key],done) end
+            return
+        end
+        listeners[key]=done and {done} or {}
         local started = request(key, function() return W.series(m) end, function(data, err)
+            local callbacks=listeners[key]
+            listeners[key]=nil
             if data then
                 series[m.id] = data
                 local ok, why = pcall(S.remember, m, data)
                 if not ok then notice(why) end
             end
-            if done then done(data, err) end
-        end, force)
-        if not started and done then done(nil, "Already checking " .. m.title) end
+            for _,fn in ipairs(callbacks) do
+                local ok,why=pcall(fn,data,err)
+                if not ok then notice(why) end
+            end
+        end, force, low)
+        if not started then
+            listeners[key]=nil
+            if done then done(nil,failed[key]) end
+        end
     end
+
+    -- Use actual listings, never the latest chapter number as a total.
+    -- Only painted covers can queue a missing list, at low priority. Local
+    -- shelves stay offline. An ordinary series refresh replaces the cache.
+    local totals=setmetatable({},{__mode="k"})
+    local scheduled,waiting,busy={},{},false
+    local function nextBadge()
+        local row=table.remove(waiting,1)
+        if not row then busy=false; return end
+        local m,key=row.m,row.key
+        local function finish()
+            scheduled[key]=nil
+            if #waiting>0 then UI:scheduleIn(0.6,nextBadge) else busy=false end
+        end
+        if chapters(m) then
+            changed()
+        elseif not row.localOnly and not pending[key] and not failed[key] and online() then
+            loadSeries(m,finish,false,true)
+            return
+        elseif not pending[key] then
+            changed()
+        end
+        finish()
+    end
+    local function badgeTotal(m,localOnly)
+        local data=series[m.id]
+        if data then
+            if not totals[data] then
+                local seen,n={},0
+                for _,ch in ipairs(data.items) do
+                    local id=tonumber(ch.number) or ch.key
+                    if not seen[id] then seen[id]=true; n=n+1 end
+                end
+                totals[data]=tostring(n)
+            end
+            return totals[data]
+        end
+        local key="series:"..m.id
+        if failed[key] then return "?" end
+        if not scheduled[key] and not pending[key] and (data==nil or (not localOnly and (connected or lastCheck==0))) then
+            scheduled[key]=true
+            waiting[#waiting+1]={m=m,key=key,localOnly=localOnly}
+            if not busy then busy=true; UI:scheduleIn(0.5,nextBadge) end
+        end
+        if data==false and (localOnly or not connected) then return "?" end
+        return "…"
+    end
+    installBadges(S,badgeTotal)
+
     local function listKey(drill)
         return "list:" .. (drill.page or 1) .. ":" .. (drill.query or "")
     end
@@ -122,8 +186,8 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
             filepath=prefix.."series/"..m.id, mp=m, drill={label=m.title, manga=m, saved=saved},
             cover_image_path=image, has_cover=image ~= nil, new_chapters=count > 0 and count or nil,
             author=m.latest, authors=m.latest and {m.latest} or {} }
-        -- As in the MangaDex shelf, only build boxes from known members.
-        -- Never fetch every series on a search page just to fill the boxes.
+        -- Only use known members to build series boxes. Badge lookups are
+        -- deferred until a cover is actually painted.
         local data = series[m.id]
         if not saved and data and #data.items > 1 then
             rec.book_count, rec.books = #data.items, {}
@@ -208,7 +272,7 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
         if pending[key] then return "Loading MangaPill…", "", {loading=true} end
         if failed[key] then return "MangaPill", failed[key] end
         if not drill.manga and not drill.query then
-            if source.list == "saved" then return "No saved chapters","Choose Download and keep on a chapter." end
+            if source.list == "saved" then return "No saved chapters","Open a chapter and choose “Download this chapter”." end
             if source.list == "following" then return "Nothing followed","Hold a series cover to follow it." end
             if source.list == "updates" then return "No new chapters","Pull down to check your followed series." end
         end
@@ -249,19 +313,8 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
             if data or S.follows[m.id] then toggle(data or {})
             else Network:runWhenOnline(function() loadSeries(m,toggle,true) end) end
         end}}
-        if data and S.follows[m.id] then
-            actions[#actions+1] = {"Mark updates seen", function() S.markSeen(m,data); changed() end}
-        end
-        actions[#actions+1] = {"Check for new chapters", function()
-            Network:runWhenOnline(function()
-                loadSeries(m, function(result,err)
-                    if not result then notice(err); return end
-                    notice(m.title .. " · " .. result.items[1].label)
-                end,true)
-            end)
-        end}
-        actions[#actions+1] = {"Manage downloads…",function() storage.pill(m,ctx) end}
-        actions[#actions+1] = {"Download chapters…",function() batch.show(m,chapters(m),loadSeries) end}
+        actions[#actions+1] = {"Download",function() batch.show(m,chapters(m),loadSeries) end}
+        actions[#actions+1] = {"Delete options",function() storage.pill(m,ctx) end}
         menu(m.title,actions)
     end
 
@@ -275,13 +328,13 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
             local entry = S.find(ch.key)
             local choices = {{entry and "Read" or "Read now · temporary CBZ",function() getBook(book,ctx,false) end}}
             if not entry or not entry.keep then
-                choices[#choices+1] = {"Download and keep",function() getBook(book,ctx,true) end}
+                choices[#choices+1] = {"Download this chapter",function() getBook(book,ctx,true) end}
             end
-            choices[#choices+1] = {"Download chapters…",function()
+            choices[#choices+1] = {"More Download options",function()
                 batch.show(book.mp,chapters(book.mp),loadSeries)
             end}
             if entry then
-                choices[#choices+1] = {"Manage downloads…",function()
+                choices[#choices+1] = {"Delete options",function()
                     storage.pill(book.mp,ctx,entry.path)
                 end}
             end
@@ -315,14 +368,14 @@ return function(W, S, makeBatch, makeLibrary, makeStorage)
         if pending[key] then
             actions[2] = {id="cancel",text="Cancel download",callback=function() W.cancel(key) end}
         else
-            actions[2] = {id="keep",text="Download and keep",callback=action(true)}
+            actions[2] = {id="keep",text="Download this chapter",callback=action(true)}
         end
-        actions[3] = {id="batch",text="Download chapters…",callback=function()
+        actions[3] = {id="batch",text="More Download options",callback=function()
             batch.show(m,chapters(m),loadSeries)
         end}
         local entry=S.find(ch.key)
         if entry then
-            local manage={id="manage_downloads",text="Manage downloads…",callback=function()
+            local manage={id="manage_downloads",text="Delete options",callback=function()
                 storage.pill(m,ctx,entry.path)
             end}
             if entry.keep then actions[2]=manage else actions[4]=manage end

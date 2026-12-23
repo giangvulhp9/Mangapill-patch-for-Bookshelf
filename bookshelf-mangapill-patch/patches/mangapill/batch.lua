@@ -1,6 +1,6 @@
 -- One durable batch. Only its current chapter enters the worker queue.
 -- A restart replays the plan against the actual files, not a guessed cursor.
-return function(W, S, pending, changed, menu, notice)
+return function(W, S, pending, changed, menu, notice, P)
     local UI = require("ui/uimanager")
     local Network = require("ui/network/manager")
     local lfs = require("libs/libkoreader-lfs")
@@ -21,7 +21,7 @@ return function(W, S, pending, changed, menu, notice)
 
     -- Single and bulk actions share this gate. A complete cached copy can
     -- become permanent by moving it, without fetching its pages again.
-    local function acquire(m, ch, keep, inventory, done)
+    local function acquire(m, ch, keep, inventory, job, done)
         local key = "book:" .. ch.key
         local old = S.locate(m, ch, inventory)
         if old and (old.keep or not keep) then
@@ -49,10 +49,10 @@ return function(W, S, pending, changed, menu, notice)
         assert(not pending[key] and not transfers[transfer], "Chapter already queued")
         local part = dest .. ".part"
         pending[key], transfers[transfer] = true, true
-        W.submit(key, function()
+        W.submit(key, function(report)
             -- A queued job may start after another action has completed.
             assert(not lfs.attributes(dest), "File appeared before download. Retry to recheck.")
-            return W.archive(m,ch,part,keep and 256*1024*1024 or S.limit)
+            return W.archive(m,ch,part,keep and 256*1024*1024 or S.limit,report)
         end, function(result,err)
             pending[key], transfers[transfer] = nil, nil
             changed()
@@ -64,7 +64,7 @@ return function(W, S, pending, changed, menu, notice)
                 if not keep then S.trim(dest) end
                 done("saved",dest)
             end, function(why) done(nil,why) end)
-        end, part, false, 600)
+        end, part, false, 600, function(percent) P.page(job,percent) end)
         changed()
     end
 
@@ -79,14 +79,21 @@ return function(W, S, pending, changed, menu, notice)
         local function start()
             if pending[key] then notice("Chapter already queued"); return end
             safe(function()
-                acquire(m,ch,keep,nil,function(kind,path)
+                local job={manga=m,items={ch},index=1}
+                acquire(m,ch,keep,nil,job,function(kind,path)
+                    P.close(job)
                     if not kind then notice(path)
                     elseif not keep and ctx.open and UI:isWidgetShown(ctx.widget)
                         and not require("apps/reader/readerui").instance then ctx.open(path)
                     elseif keep then notice(kind == "existing" and "Already saved" or "Saved to "..path)
                     else notice("Chapter ready. Tap it to read.") end
                 end)
-                if pending[key] then notice("Preparing "..ch.label.."…") end
+                if pending[key] then
+                    P.show(job,{
+                        {"Continue in background",function() end},
+                        {"Cancel download",function() W.cancel(key) end},
+                    })
+                end
             end, notice)
         end
         if S.locate(m,ch) then start(); return end
@@ -154,7 +161,8 @@ return function(W, S, pending, changed, menu, notice)
     local function stop(job, reason)
         if active ~= job then return end
         active = nil
-        if reason then notice("Batch paused. "..reason.."\nResume from Download chapters.")
+        P.close(job)
+        if reason then notice("Batch paused. "..reason.."\nResume from Download.")
         else
             S.setPlan(nil)
             notice("Batch finished\n"..progress(job))
@@ -188,22 +196,38 @@ return function(W, S, pending, changed, menu, notice)
                 pause("Connect Wi-Fi."); return
             end
             job.current = key
-            acquire(job.manga,ch,true,job.inventory,function(kind,value)
+            acquire(job.manga,ch,true,job.inventory,job,function(kind,value)
                 job.current = nil
                 if active ~= job then return end
                 if not kind then pause(value); return end
                 if kind == "existing" then job.skipped = job.skipped+1 end
                 if kind == "moved" then job.moved = job.moved+1 end
-                job.index = job.index+1
+                job.index=job.index+1
+                P.advance(job,kind=="saved")
                 UI:scheduleIn(kind=="saved" and 1 or 0.05,function() step(job) end)
             end)
         end, pause)
     end
 
+    local function monitor(job)
+        local function halt(cancel)
+            if active ~= job then return end
+            active = nil
+            if job.current then W.cancel(job.current) end
+            if cancel then S.setPlan(nil) end
+            notice(cancel and "Batch cancelled. Saved chapters kept." or "Batch paused.")
+        end
+        P.show(job,{
+            {"Continue in background",function() end},
+            {"Pause",function() halt(false) end},
+            {"Cancel remaining",function() halt(true) end},
+        })
+    end
+
     local function run(plan)
         assert(not active, "A batch is already running")
         active = {manga=plan.manga, items=plan.items, index=1, skipped=0, moved=0, inventory=S.inventory()}
-        notice("Downloading in the background. Reopen Download chapters for progress or cancellation.")
+        monitor(active)
         step(active)
     end
     local function input(title,hint,fn)
@@ -261,18 +285,7 @@ return function(W, S, pending, changed, menu, notice)
     function B.show(m,data,loadSeries)
         local job = active
         if job then
-            local function halt(cancel)
-                if active ~= job then return end
-                active = nil
-                if job.current then W.cancel(job.current) end
-                if cancel then S.setPlan(nil) end
-                notice(cancel and "Batch cancelled. Saved chapters kept." or "Batch paused.")
-            end
-            menu(progress(job).."\n"..((job.items[job.index] or {}).label or "Finishing…"), {
-                {"Continue in background",function() end},
-                {"Pause",function() halt(false) end},
-                {"Cancel remaining",function() halt(true) end},
-            })
+            monitor(job)
             return
         end
         local plan = S.plan()

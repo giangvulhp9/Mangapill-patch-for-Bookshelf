@@ -1,35 +1,43 @@
-# MangaPill shelf for Bookshelf · 0.3.1 preview
+# MangaPill shelf for Bookshelf · 0.4.0 preview
 
 A KOReader user patch. It registers an independent Bookshelf source named **MangaPill**. It does not install another plugin, require Rakuyomi, replace MangaDex, or use a MangaDex or MangaPill account.
 
 ## Install on Kindle
 
 1. Use a KOReader build with user patches enabled and Bookshelf with Shelf Source API v1. This preview targets Bookshelf 6.9.0. Back up your settings before testing.
-2. Exit KOReader. Open the patch ZIP. Merge the included **patches** folder into **koreader/**. Keep all existing unrelated patches. The two relevant paths are `koreader/patches/2-bookshelf-mangapill.lua` and `koreader/patches/mangapill/` containing seven Lua files including `library.lua` and `storage.lua`. Avoid a second nested patches folder.
+2. Exit KOReader. Open the patch ZIP. Merge the included **patches** folder into **koreader/**. Keep all existing unrelated patches. The two relevant paths are `koreader/patches/2-bookshelf-mangapill.lua` and `koreader/patches/mangapill/` containing nine Lua files including `badges.lua` and `progress.lua`. Avoid a second nested patches folder.
 3. Restart KOReader, connect Wi-Fi and open Bookshelf. Add a shelf, choose **Source / grouping → MangaPill → Recent chapters**. Use the shelf’s search icon to search MangaPill. Try **One Piece** or another title you know. The shelf uses the existing Bookshelf layout. Series boxes can show members after loading a series.
-4. Tap a series to see its chapter list, newest first. Use Bookshelf's normal open gesture for a chapter. Use **Read now** for a temporary CBZ or **Download and keep** for a permanent one. Check that the correct file opens, pages are in order and reopening resumes properly. Only access and save content you are authorized to use.
-5. Long-press a series and choose **Follow**. Add separate **Following**, **New chapters**, or **Downloads** shelves with the same source picker. Pull down on Following or New chapters to check for updates. Choose **Mark updates seen** in the series menu when caught up. The baseline is the newest chapter at follow time or the last manual acknowledgement. This is independent of KOReader's book progress.
+4. Tap a series to see its chapter list, newest first. Use Bookshelf's normal open gesture for a chapter. Use **Read now** for a temporary CBZ or **Download this chapter** for a permanent one. Check that the correct file opens, pages are in order and reopening resumes properly. Only access and save content you are authorized to use.
+5. Long-press a series and choose **Follow**. Add separate **Following**, **New chapters**, or **Downloads** shelves with the same source picker. Pull down on Following or New chapters to check for updates. The update count uses the newest chapter at follow time or the last acknowledgement saved in an earlier version. This is independent of KOReader's book progress.
 
-**Upgrading from 0.1.0, 0.2.0 or 0.3.0** — Exit KOReader and merge the new **patches** folder as in step 2. Update the MangaPill loader and its seven modules together. Keep your existing settings, cache and downloads. Your shelves carry over.
+**Upgrading from an earlier preview** — Exit KOReader and merge the new **patches** folder as in step 2. Update the MangaPill loader and its nine modules together. Keep your existing settings, cache and downloads. Your shelves carry over.
+
+## Cover numbers
+
+The upper-right box on a series shows the total from its MangaPill chapter list. Alternate uploads of the same number count once. Tap the cover to see numbered chapter covers. Fractional numbers are preserved. Unnumbered specials show **Sp.**
+
+The patch reuses cached chapter lists. For visible online series without a cached list, it looks up totals in the background, one series at a time. **…** means loading and **?** means the total is unavailable. Downloads and local stacks use cached lists only. Pull down inside an online series to refresh its list.
 
 ## Download chapters from a series
 
 1. Search for a series. If you have opened it before, pull down in the chapter list to refresh it. The batch uses the chapter list available when you start.
-2. Long-press the series and choose **Download chapters…**. You can also open this menu from a chapter.
+2. Long-press the series and choose **Download**. On an individual chapter, use **More Download options** to reach the same menu.
 3. Choose **Next 5 unread**, **Next 10 unread**, **Next 20 unread**, **Custom unread amount**, **Chapter range**, **All unread** or **Entire series**. Counts start with the earliest unread chapter missing from permanent storage. Ranges include both endpoints, for example `10-25.5`. Range and entire-series selections include previously read chapters.
 4. Check how many chapters need fetching, how many can move from cache and how many are already saved. Tap **Start batch**. For a Kindle with limited space, try **Next 5 unread** first.
-5. Reopen **Download chapters…** for progress, **Pause** or **Cancel remaining**. One batch runs at a time, one chapter at a time. Completed chapters stay in **Downloads**. After a pause, connection failure or restart, choose **Resume missing chapters** to recheck the original selection. An interrupted chapter may need to start over.
+5. Reopen **Download** for progress, **Pause** or **Cancel remaining**. One batch runs at a time, one chapter at a time. Completed chapters stay in **Downloads**. After a pause, connection failure or restart, choose **Resume missing chapters** to recheck the original selection. An interrupted chapter may need to start over.
+
+A progress bar follows completed pages within each chapter and shows overall batch progress. The short time estimate appears once the first pages arrive and adjusts to transfer speed. It can change when chapters vary in length. Choose **Continue in background** to hide the panel. For an active batch, reopen **Download** to bring it back.
 
 ### What counts as saved or read?
 
 - A batch keeps one upload per chapter number in each series. Fractional chapters stay separate. Specials without a number use their MangaPill ID. If you select a different upload individually and the patch already tracks a local copy, it asks before fetching another edition.
 - The patch checks its download index and the ID suffix in the current MangaPill download folder. It waits for matching transfers and moves an unchanged temporary copy instead of downloading it again. It cannot reliably identify unrelated files from other apps or files moved outside the folder.
-- Unread selections use local KOReader chapter progress. A completed status or at least 99% progress counts as read. An explicit new status counts as unread. The patch records progress on close so it can remember finished chapters after cache cleanup. **Mark updates seen** affects only the update indicator.
+- Unread selections use local KOReader chapter progress. A completed status or at least 99% progress counts as read. An explicit new status counts as unread. The patch records progress on close so it can remember finished chapters after cache cleanup.
 
 ## Manage storage from Bookshelf Home
 
-- Long-press a MangaPill series and choose **Manage downloads…**. For a local series on Home, choose the source you want to manage. **Bookshelf options…** opens the original series menu. For a single chapter, long-press the chapter, open its source tab and choose **Manage downloads… → Delete this file…**.
-- **Delete read chapters…** uses KOReader completion or at least 99% progress. **Mark updates seen** never selects files for deletion. For MangaDex, a locally stored finished flag can also count when the file has no progress.
+- Long-press a MangaPill series and choose **Delete options**. For a local series on Home, choose the source you want to manage. **Bookshelf options…** opens the original series menu. For a single chapter, long-press the chapter, open its source tab and choose **Delete options → Delete this file…**.
+- **Delete read chapters…** uses KOReader completion or at least 99% progress. For MangaDex, a locally stored finished flag can also count when the file has no progress.
 - **Select files…** lets you mark files across multiple pages. Use **Review selection** to check the counts. **Delete chapter range…** includes both endpoints and excludes whole volumes. **Keep latest 10 chapters…** keeps the ten highest distinct saved chapter numbers, including alternate uploads of those numbers. It leaves temporary files and unnumbered specials alone. It can delete older unread chapters.
 - **Clear temporary copies…** only targets temporary reading copies. **Delete all downloads…** includes temporary copies and unread files. It applies to the full series in the selected source, even if Home is filtered.
 - Review the source, title, estimated file size and unread count. **Delete** permanently removes the confirmed CBZs. Tap **Cancel** to leave everything in place. The patch keeps KOReader sidecars and follows. Exact page recovery depends on reopening the same edition and path. KOReader history follows your normal deletion preferences.
@@ -58,13 +66,13 @@ Long-press an older recognized series on Home and choose **Find on MangaPill**. 
 ## Troubleshooting and removal
 
 - No source in the picker? Verify the two install paths, enable user patches and Bookshelf, restart, then look for MangaPill in KOReader's crash.log. Do not enable or disable Rakuyomi for this patch.
-- **Cannot check storage. Download stopped.** Earlier previews expected three values from KOReader’s storage check. Version 0.3.1 also accepts the older two-value report. Install the update, restart KOReader and choose **Download chapters… → Resume missing chapters**. Keep the queue and completed files. If the check still fails, note the displayed folder and reason along with your KOReader version.
+- **Cannot check storage. Download stopped.** Earlier previews expected three values from KOReader’s storage check. Versions from 0.3.1 onward also accept the older two-value report. Install the update, restart KOReader and choose **Download → Resume missing chapters**. Keep the queue and completed files. If the check still fails, note the displayed folder and reason along with your KOReader version.
 - **Low storage** means the next write would leave too little headroom. Free space and resume. If a batch blocks cleanup for that series, cancel the remaining batch first. Completed downloads stay in place.
 - Missing results? Verify Wi-Fi, pull down to refresh and try another title. A request interrupted during suspend may need retrying. If there is an unfinished .part file, close KOReader and inspect the specific temporary file before moving it aside.
 - To disable, exit KOReader and rename `2-bookshelf-mangapill.lua` to `2-bookshelf-mangapill.lua.disabled`. Restart KOReader. Existing MangaPill shelves can be hidden or removed. To uninstall, remove just the loader and the accompanying mangapill folder. Saved manga remain on the device. Keep the JSON file for restores. Back up any progress you want before cleaning temporary data.
 
 ## Validation
 
-Run `python tests/mangapill.py` from the repository root with Python and `lupa==2.9`. This uses LuaJIT and simulated KOReader widgets, networking, process scheduling and archive APIs. It checks registration, search, local follows, update counts, image failures, CBZ metadata, offline reopening, cache protection, chapter selection, duplicate uploads, overlapping transfers, two- and three-value storage reports, failed checks, low storage during a download, cancellation and restart recovery. The tests count image requests and verify that repeating a completed series fetches no additional pages. Storage tests cover all three sources with disposable files, confirmation, changed files, open chapters, out-of-folder entries, volumes, retained completion and the MangaPill search shortcut. The test suite does not contact MangaPill.
+Run `python tests/mangapill.py` from the repository root with Python and `lupa==2.9`. This uses LuaJIT and simulated KOReader widgets, networking, process scheduling and archive APIs. It checks registration, search, local follows, update counts, image failures, CBZ metadata, offline reopening, cache protection, chapter selection, duplicate uploads, overlapping transfers, two- and three-value storage reports, failed checks, low storage during a download, cancellation and restart recovery. The tests count image requests and verify that repeating a completed series fetches no additional pages. Storage tests cover all three sources with disposable files, confirmation, changed files, open chapters, out-of-folder entries, volumes, retained completion and the MangaPill search shortcut. It also checks cover placement, fractional numbering, shared lookups, page progress updates and time estimates. The test suite does not contact MangaPill.
 
 Desktop checks also exercised the parser against public HTML and checked the response headers for sample images. No physical Kindle or full live chapter download was tested. Test a small batch on your device first.

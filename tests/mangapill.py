@@ -102,9 +102,26 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     L.datastorage = {getPatchesDir=function() return patch_dir end,
         getFullDataDir=function() return root end,getSettingsDir=function() return root end}
     L["ui/uimanager"] = {scheduleIn=function(_,_,fn) later[#later+1]=fn end,
-        isWidgetShown=function() return true end, show=function(_,d) dialog=d end,
+        setDirty=function() end,isWidgetShown=function() return true end, show=function(_,d) dialog=d end,
         close=function(_,d) if d.onCloseWidget then d:onCloseWidget() end end}
+    -- Simulate the Bookshelf cover classes, keeping native tap behavior.
+    local function drawCover(name,values)
+        local slot=setmetatable(values,{__index=L["lib/bookshelf_"..name]})
+        slot.width,slot.height=100,150
+        slot:init()
+        local bb={}
+        assert(slot:paintTo(bb,20,30)=="original" and slot:onTap()=="opened")
+        if bb.text then assert(bb.x+bb.width==118 and bb.y==32,bb.text) end
+        slot:free()
+        return bb.text
+    end
     local function resetHome()
+        for _,name in ipairs({"spine_widget","series_box_widget","folder_stack","series_stack"}) do
+            L["lib/bookshelf_"..name]={
+                init=function() end,paintTo=function() return "original" end,
+                free=function() end,onTap=function() return "opened" end,
+            }
+        end
         L["lib/bookshelf_widget"]={
             _openGroupMenu=function() return "original" end,
             _sourceFileDetail=function(self,book) return spec.local_detail(book,{widget=self}) end,
@@ -112,6 +129,30 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     end
     resetHome()
     local widget = {new=function(_,t) return t end}
+    L.device={screen={getWidth=function() return 800 end,getHeight=function() return 1000 end,
+        scaleBySize=function(_,n) return n end}}
+    L["ui/geometry"]=widget
+    L["ui/widget/container/centercontainer"]=widget
+    L["ui/font"]={getFace=function() return {} end}
+    L["ui/widget/textwidget"]={new=function(_,t)
+        t.getSize=function() return {h=22,w=60} end
+        t.setText=function(self,s) self.text=s end
+        return t
+    end}
+    L["ffi/blitbuffer"]={COLOR_BLACK=0,COLOR_WHITE=255}
+    L["ui/widget/container/framecontainer"]={new=function(_,t)
+        t.getSize=function() return {h=22,w=30} end
+        t.paintTo=function(self,bb,x,y)
+            bb.text,bb.x,bb.y,bb.width=self[1].text,x,y,self:getSize().w
+        end
+        t.free=function() end
+        return t
+    end}
+    local painted={}
+    L["ui/widget/progresswidget"]={new=function(_,t)
+        t.setPercentage=function(self,n) assert(n>=0 and n<=1);self.percentage=n;painted[#painted+1]=n end
+        return t
+    end}
     L["ui/widget/confirmbox"] = widget
     local input
     L["ui/widget/inputdialog"] = { new=function(_,t)
@@ -135,8 +176,30 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     L.rapidjson = {encode=encode,decode=decode}
     local space = 999*1024*1024
     L["ffi/util"] = {realpath=function(p) return p end,df=function() return space,space,space end,terminateSubProcess=function() end,
-        runInSubProcess=function(fn) fn(42); return 42 end,
+        runInSubProcess=function(fn,pipe)
+            fn(42,pipe and 8 or nil)
+            return 42,pipe and 9 or nil
+        end,
         isSubProcessDone=function() return true end}
+    local stream,openPipes,clock="",0,100
+    local ffiutil=L["ffi/util"]
+    ffiutil.getTimestamp=function() return clock end
+    ffiutil.writeToFD=function(fd,s) assert(fd==8);stream=stream..s;openPipes=1 end
+    ffiutil.getNonBlockingReadSize=function(fd) assert(fd==9);return #stream end
+    L.ffi={new=function() return {} end,C={
+        read=function(_,buf,n)
+            for i=1,n do buf[i-1]=stream:byte(i) end
+            stream=stream:sub(n+1);return n
+        end,
+        close=function(fd) assert(fd==9);openPipes=0;stream="" end}}
+    local progress=dofile(patch_dir.."/mangapill/progress.lua")()
+    local probe={items={{number="2.5"}},index=1}
+    progress.page(probe,0)
+    clock=130;progress.page(probe,50)
+    local ratio,line=progress.status(probe)
+    assert(ratio==0.5 and line:find("30s left",1,true) and line:find("2.5",1,true),line)
+    clock=160;assert(select(2,progress.status(probe)):find("1m left",1,true))
+    clock=700;assert(select(2,progress.status(probe)):find("10m left",1,true))
     L.socketutil = {set_timeout=function() end,reset_timeout=function() end}
     L.docsettings = {findSidecarFile=function() end,updateLocation=function(old,new) assert(attributes(new) and not attributes(old)) end}
     L["ffi/archiver"] = {
@@ -192,8 +255,40 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     assert(spec.search_anywhere("A B",ctx))
     local results=fetch({},nav)
     assert(#results==2 and results[2].drill.page==2)
+    -- Deliver partial page reports separately, just as the worker poll does.
+    local worker=dofile(patch_dir.."/mangapill/worker.lua")({},root)
+    local received={}
+    local doneFn=ffiutil.isSubProcessDone
+    ffiutil.isSubProcessDone=function() return #stream==0 end
+    local sizeFn=ffiutil.getNonBlockingReadSize
+    ffiutil.getNonBlockingReadSize=function() return math.min(#stream,1) end
+    worker.submit("book:preview",function(report)
+        for i=1,4 do report(i,4) end
+        return {pages=4}
+    end,function(result) assert(result.pages==4) end,nil,false,600,
+        function(n) received[#received+1]=n end)
+    drain()
+    assert(table.concat(received,",")=="0,25,50,75,100" and openPipes==0)
+    ffiutil.isSubProcessDone,ffiutil.getNonBlockingReadSize=doneFn,sizeFn
+    local offlineStart=calls
+    local localOnly={mp={id="888",title="Offline"},drill={saved=true}}
+    drawCover("folder_stack",{folder=localOnly})
+    drain()
+    assert(drawCover("folder_stack",{folder=localOnly})=="?" and calls==offlineStart)
+    local startCalls=calls
+    assert(drawCover("folder_stack",{folder=results[1]})=="…")
+    assert(drawCover("folder_stack",{folder=results[1]})=="…")
+    assert(calls==startCalls and #later==1)
+    -- A foreground download action can join the background chapter lookup.
+    table.remove(later,1)()
+    spec.folder_info(results[1]);click(2);drain()
+    assert(dialog.buttons[1][1].text=="Next 5 unread" and calls==startCalls+1)
+    assert(drawCover("folder_stack",{folder=results[1]})=="1")
+    assert(drawCover("folder_stack",{folder={title="Ordinary books"}})==nil)
+    assert(drawCover("spine_widget",{book={series_num=99}})==nil)
     local rows=fetch({},results[1].drill)
     assert(rows[1].series_index==2.5 and #rows==1)
+    assert(drawCover("spine_widget",{book=rows[1]})=="2.5")
     assert(spec.detail(rows[1],ctx).open_text=="Read now")
     spec.folder_info(results[1]); click(1)
     assert(#fetch({list="following"})==1)
@@ -201,13 +296,23 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     spec.refresh({list="updates"},nil,function() end); drain()
     local updated = fetch({list="updates"})[1]
     assert(updated.new_chapters==1 and updated.book_count==2 and #updated.books==2)
-    spec.folder_info(results[1]); click(2)
-    assert(#fetch({list="updates"})==0)
+    assert(drawCover("series_box_widget",{book=updated,shape={w=100,h=150}})=="2")
+    spec.folder_info(results[1])
+    assert(#dialog.buttons==3 and dialog.buttons[1][1].text=="Unfollow")
+    assert(dialog.buttons[2][1].text=="Download" and dialog.buttons[3][1].text=="Delete options")
+    local detail=spec.detail(rows[1],ctx)
+    assert(#detail.actions==3 and detail.actions[1].text=="Series options")
+    assert(detail.actions[2].text=="Download this chapter")
+    assert(detail.actions[3].text=="More Download options")
+    assert(#fetch({list="updates"})==1)
     bad=true
     assert(spec.open(rows[1],ctx)); click(1); drain()
     assert(not opened and dialog.text:find("Unsupported image response"),dialog.text)
     bad=false
-    assert(spec.open(rows[1],ctx)); click(1); drain()
+    assert(spec.open(rows[1],ctx)); click(1)
+    assert(dialog._added_widgets[1].percentage==0 and dialog.buttons[1][1].text=="Continue in background")
+    drain()
+    assert(openPipes==0 and #painted>0 and painted[#painted]==0.99)
     assert(opened and attributes(opened),dialog.text)
     assert(spec.local_detail({filepath=opened},ctx).actions[2].id=="keep")
     local before=calls
@@ -217,6 +322,9 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     assert(#saved==1)
     local offline=fetch({list="saved"},saved[1].drill)
     assert(#offline==1 and spec.open(offline[1],ctx)==offline[1].filepath)
+    assert(drawCover("folder_stack",{folder=saved[1]})=="2")
+    assert(drawCover("spine_widget",{book={filepath=offline[1].filepath}})=="2.5")
+    assert(drawCover("series_stack",{series={series_name="A & B",books=offline}})=="2")
     assert(calls==before)
     local p = dofile(patch_dir.."/mangapill/parser.lua")
     assert(not p.image("https://other.example/a.png"))
@@ -258,7 +366,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     store.trim(active)
     assert(attributes(active) and not attributes(old) and attributes(edited))
     -- Finish chapter 3 in the temporary cache, then evict it. The read
-    -- baseline survives eviction and is independent of "Mark updates seen".
+    -- baseline survives eviction and is independent of the update count.
     local m = results[1].mp
     local function upload(id,n)
         return '<a href="/chapters/10-'..id..'/test-chapter-'..n..'">Chapter '..n..'</a>'
@@ -279,12 +387,14 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     bs.ui.mangapill_events:onCloseDocument()
     bs.ui.document=nil
     assert(os.remove(opened))
+    assert(drawCover("folder_stack",{folder=results[1]})=="11")
+    assert(drawCover("spine_widget",{book=findChapter("10-45")})=="4.5")
     local c4=findChapter("10-4")
     spec.open(c4,ctx); click(1); drain()
     local cached=opened
     local function batch()
         spec.folder_info(results[1])
-        click(#dialog.buttons)
+        click(2)
     end
     local function range(value)
         batch(); click(5); input=value; dialog.buttons[1][2].callback()
@@ -301,7 +411,6 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     batch(); click(2); assert(dialog.text:find("Keep 9 chapters",1,true),dialog.text)
     batch(); click(3); assert(dialog.text:find("Keep 9 chapters",1,true),dialog.text)
     -- KOReader 2026.07 and earlier return only total and free bytes.
-    local ffiutil=L["ffi/util"]
     local total=4096*1024*1024
     local function twoValues(dir)
         assert(dir==root.."/MangaPill",dir)
@@ -325,10 +434,14 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     assert(issued["10-7"]==1 and issued["10-8"]==1 and not issued["10-88"])
     -- Pause after one complete chapter. Simulate a full restart with a new store.
     batch(); click(6); confirm()
+    assert(dialog._added_widgets[1].percentage==0)
+    click(1) -- Hide the live bar. The batch continues in the background.
     while not attributes(root.."/MangaPill/A & B - Chapter 9 [10-9].cbz") do
         assert(#later>0,dialog.text); table.remove(later,1)()
     end
-    batch(); assert(dialog.title:find("1 / 3",1,true),dialog.title); click(2); drain()
+    batch(); assert(dialog._added_widgets[1].percentage==1/3,dialog.title)
+    assert(dialog._added_widgets[2][1].text:find("2 / 3",1,true))
+    click(2);drain()
     assert(issued["10-9"]==1 and not issued["10-10"])
     bs.ui.mangapill_events=nil
     resetHome()
@@ -386,7 +499,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         end
         local function manage()
             spec.folder_info(results[1],ctx)
-            tap("Manage downloads")
+            tap("Delete options")
         end
         local function chapterFile(id)
             return findChapter("10-"..id).filepath
@@ -397,8 +510,9 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         assert(home:_openGroupMenu({books={{filepath=unrelated}}},"series")=="original")
         assert(home:_openGroupMenu({books={{filepath=c4}},source_nav=true},"series")=="original")
         home:_openGroupMenu({books={{filepath=c3},{filepath=c4}},series_name="A & B"},"series")
-        assert(#dialog.buttons==3)
-        tap("Manage downloads")
+        assert(#dialog.buttons==3 and dialog.buttons[1][1].text=="Download")
+        assert(dialog.buttons[2][1].text=="Delete options")
+        tap("Delete options")
         assert(dialog.title:find("MangaPill",1,true) and dialog.title:find("1 read",1,true),dialog.title)
         tap("Keep latest 10")
         assert(dialog.text:find("delete 1 file",1,true) and attributes(chapterFile(123)),dialog.text)
@@ -494,7 +608,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         tap("Delete this file");confirm()
         assert(not attributes(rak) and attributes(c4) and attributes(one) and read(side)==raw)
         home:_openGroupMenu({source_nav=true,md_manga="md",downloaded=true,title="A & B"})
-        tap("Manage downloads")
+        tap("Delete options")
         tap("Delete chapter range");input="1-9";dialog.buttons[1][2].callback()
         confirm()
         assert(forgotten[one] and not attributes(one) and attributes(vol))
@@ -513,4 +627,4 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         assert b"<Series>A &amp; B</Series>" in archive.read("ComicInfo.xml")
         assert b"<Number>2.5</Number>" in archive.read("ComicInfo.xml")
     env.storageTests()
-    print("PASS", lua.eval("jit.version"), "registration, search, updates, CBZ, offline, cache safety, batches, resume, deduplication and storage across all three sources")
+    print("PASS", lua.eval("jit.version"), "registration, search, updates, CBZ, offline, cache safety, batches, resume, deduplication, storage, cover badges and download progress")

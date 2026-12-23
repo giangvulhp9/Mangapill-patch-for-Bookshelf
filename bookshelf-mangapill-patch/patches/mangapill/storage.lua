@@ -168,7 +168,7 @@ return function(L, menu, notice, changed, input)
                 local ref={source="MangaDex",id=group.md_manga,title=group.title or group.label}
                 if not ref.title then return normal() end
                 menu(ref.title,{
-                    {"Manage downloads · MangaDex",function() M.open(ref,self) end},
+                    {"Delete options · MangaDex",function() M.open(ref,self) end},
                     {"Find on MangaPill",function() searchTitle(ref.title) end},
                     {"MangaDex options…",normal},
                 })
@@ -183,14 +183,15 @@ return function(L, menu, notice, changed, input)
                     local id=ref.source..":"..ref.id
                     if not seen[id] then
                         seen[id]=true
-                        choices[#choices+1]={"Manage downloads · "..ref.source,function() M.open(ref,self) end}
+                        choices[#choices+1]={"Delete options · "..ref.source,function() M.open(ref,self) end}
                         if ref.manga then mp=ref.manga else other=ref.title end
                     end
                 end
             end
             if #choices==0 then return normal() end
             if mp and #choices==1 then
-                choices[#choices+1]={"Download chapters…",function() download(mp) end}
+                choices[1][1]="Delete options"
+                table.insert(choices,1,{"Download",function() download(mp) end})
             elseif other then
                 choices[#choices+1]={"Find on MangaPill",function() searchTitle(other) end}
             end
@@ -207,7 +208,7 @@ return function(L, menu, notice, changed, input)
                 local ok,ref=pcall(L.identify,book.filepath)
                 if not ok or not ref or ref.source=="MangaPill" then return model end
                 model=model or {actions_label=ref.source,actions={}}
-                table.insert(model.actions,1,{id="manage_downloads",text="Manage downloads…",
+                table.insert(model.actions,1,{id="manage_downloads",text="Delete options",
                     callback=function() M.open(ref,self,book.filepath) end})
                 model.actions[#model.actions+1]={id="find_mangapill",text="Find on MangaPill",
                     callback=function() search(ref.title,{widget=self}) end}

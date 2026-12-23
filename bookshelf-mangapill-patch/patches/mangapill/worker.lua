@@ -76,7 +76,7 @@ return function(P, cache)
                 available/MB), 0)
         end
     end
-    function W.archive(m, ch, stage, maxBytes)
+    function W.archive(m, ch, stage, maxBytes, report)
         assert(P.chapter(ch.path) == ch.key and ch.key:match("^%d+") == m.id)
         space(stage, 0)
         local pages = P.pages(request(site .. ch.path, 4*MB))
@@ -97,6 +97,7 @@ return function(P, cache)
             for i, url in ipairs(pages) do
                 local bytes, ext = picture(url, 12*MB)
                 add(string.format("%04d.%s", i, ext), bytes)
+                if report then report(i,#pages) end
                 if i % 4 == 0 then collectgarbage("collect") end
             end
         end)
@@ -118,6 +119,22 @@ return function(P, cache)
     local pending, queue, current = {}, {}, nil
     local paused, stopped = false, false
     local function reply(pid) return cache .. "/result-" .. tostring(pid) .. ".json" end
+    -- One byte per new whole percent, at most 100 per chapter. Use the
+    -- worker pipe, not a file per page on the Kindle's flash storage.
+    local function readProgress(job)
+        local n=ffiutil.getNonBlockingReadSize(job.fd)
+        if not n or n<=0 then return end
+        local ffi=require("ffi")
+        local buf=ffi.new("uint8_t[100]")
+        local got=tonumber(ffi.C.read(job.fd,buf,math.min(n,100)))
+        if got>0 then job.progress(tonumber(buf[got-1])) end
+    end
+    local function closePipe(job)
+        if job.fd then
+            pcall(function() require("ffi").C.close(job.fd) end)
+            job.fd=nil
+        end
+    end
     local function run()
         if stopped or paused or current or #queue == 0 then return end
         local job = table.remove(queue, 1)
@@ -135,21 +152,35 @@ return function(P, cache)
             job.stage = nil
             return complete(nil, "Unfinished .part file exists. Inspect it before retrying.")
         end
-        local pid = ffiutil.runInSubProcess(function(child)
-            local ok, result = pcall(job.work)
+        local function childWork(child, fd)
+            local last=0
+            local function report(page,total)
+                local percent=math.floor(100*page/total)
+                if percent>last then
+                    last=percent
+                    pcall(ffiutil.writeToFD,fd,string.char(percent))
+                end
+            end
+            local ok, result = pcall(job.work, fd and report or nil)
             local data = ok and { result=result } or { error=tostring(result) }
             util.writeToFile(json.encode(data), reply(child))
-        end)
+        end
+        local pipe=job.progress and ffiutil.writeToFD and ffiutil.getNonBlockingReadSize and true or false
+        local pid,fd=ffiutil.runInSubProcess(childWork,pipe)
+        if not pid and pipe then pid,fd=ffiutil.runInSubProcess(childWork) end
         if not pid then return complete(nil, "KOReader could not start background work") end
-        job.pid = pid
+        job.pid,job.fd = pid,fd
+        if job.progress then pcall(job.progress,0) end
         local start = os.time()
         local function poll()
             if stopped then return end
+            if job.fd then pcall(readProgress,job) end
             if not ffiutil.isSubProcessDone(pid) then
                 if os.time()-start > job.timeout then W.cancel(job.key) end
                 UI:scheduleIn(0.25, poll)
                 return
             end
+            closePipe(job)
             local raw = util.readFromFile(reply(pid))
             os.remove(reply(pid))
             if job.cancelled then return complete(nil, "Cancelled or timed out") end
@@ -176,18 +207,19 @@ return function(P, cache)
         if current and current.pid then
             ffiutil.terminateSubProcess(current.pid)
             ffiutil.isSubProcessDone(current.pid, true)
+            closePipe(current)
             os.remove(reply(current.pid))
             if current.stage then os.remove(current.stage) end
         end
     end
 
-    function W.submit(key, work, cb, stage, low, timeout)
+    function W.submit(key, work, cb, stage, low, timeout, progress)
         local old = pending[key]
         if old then
             old.callbacks[#old.callbacks+1] = cb
             return
         end
-        local job = { key=key, work=work, callbacks={cb}, stage=stage, timeout=timeout or 50 }
+        local job = { key=key, work=work, callbacks={cb}, progress=progress, stage=stage, timeout=timeout or 50 }
         pending[key] = job
         table.insert(queue, low and #queue+1 or 1, job)
         run()
