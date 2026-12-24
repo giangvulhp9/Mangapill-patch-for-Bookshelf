@@ -166,7 +166,9 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     L["ui/network/manager"] = {isConnected=function() return true end,
         runWhenOnline=function(_,fn) fn() end}
     G_reader_settings = { readSetting=function() return root end }
+    local scans=0
     L["libs/libkoreader-lfs"] = {attributes=attributes,dir=function(p)
+        scans=scans+1
         local list,i=files(p),0
         return function() i=i+1;return list[i] end
     end}
@@ -270,6 +272,20 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     drain()
     assert(table.concat(received,",")=="0,25,50,75,100" and openPipes==0)
     ffiutil.isSubProcessDone,ffiutil.getNonBlockingReadSize=doneFn,sizeFn
+    do
+        local order={}
+        local function submit(key)
+            worker.submit(key,function()
+                order[#order+1]=key
+                return {}
+            end,function(_,_,low) assert((not low)==(key=="series:10")) end,nil,true)
+        end
+        submit("cover:1"); submit("cover:2"); submit("series:10")
+        worker.promote("series:10")
+        drain()
+        assert(table.concat(order,",")=="cover:1,series:10,cover:2")
+    end
+    dofile("tests/page_session.lua")
     local offlineStart=calls
     local localOnly={mp={id="888",title="Offline"},drill={saved=true}}
     drawCover("folder_stack",{folder=localOnly})
@@ -381,7 +397,30 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         end
         error(key)
     end
+    local network=L["ui/network/manager"]
+    local connectedChecks,previousScans=0,scans
+    network.runWhenConnected=function(_,fn) connectedChecks=connectedChecks+1; fn() end
     spec.open(findChapter("10-456"),ctx); click(1); drain()
+    assert(scans==previousScans+1 and connectedChecks==1)
+    local beforeReopen=calls
+    spec.open(findChapter("10-456"),ctx); click(1); drain()
+    assert(scans==previousScans+2 and calls==beforeReopen and connectedChecks==1)
+    -- Files can appear while waiting for Wi-Fi. Discard the old scan.
+    do
+        local resume
+        network.runWhenConnected=function(_,fn) resume=fn end
+        local key="10-789"
+        local arrived=root.."/MangaPill/Already here [10-789].cbz"
+        spec.open({mp=m,mp_chapter={key=key,label="Special"}},ctx); click(1)
+        assert(resume)
+        write(arrived,"already saved")
+        local previous=opened
+        resume(); drain()
+        assert(opened==arrived and calls==beforeReopen)
+        opened=previous
+        assert(os.remove(arrived))
+    end
+    network.runWhenConnected=nil
     bs.ui.document={file=opened}
     bs.ui.doc_settings={readSetting=function(_,k) if k=="summary" then return {status="complete"} end end}
     bs.ui.mangapill_events:onCloseDocument()
@@ -620,6 +659,11 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     end
     """)
     files = list((Path(tmp) / "MangaPill").glob("*.cbz"))
+    with ZipFile(Path(tmp) / "session.cbz") as archive:
+        assert archive.testzip() is None
+        assert len(archive.namelist()) == 21
+        for i in range(1, 21):
+            assert archive.read(f"{i:04}.webp") == f"RIFF1234WEBPpage{i}".encode()
     assert len(files) == 11 and not list(Path(tmp).rglob("*.part"))
     with ZipFile(next(p for p in files if "[10-123]" in p.name)) as archive:
         assert archive.testzip() is None

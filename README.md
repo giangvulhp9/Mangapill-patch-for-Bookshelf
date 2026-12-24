@@ -4,7 +4,7 @@ Find manga in KOReader and save chapters to read offline. You’ll need **KORead
 
 ## 1. Install or update
 
-1. [Download MangaPill v0.4.0](./bookshelf-mangapill-patch-0.4.0.zip). On GitHub, click **Download raw file** (↓), then unzip the file on your computer.
+1. [Download MangaPill v0.4.1](./bookshelf-mangapill-patch-0.4.1.zip). On GitHub, click **Download raw file** (↓), then unzip the file on your computer.
 2. Exit KOReader. Connect your Kindle by USB and open its `koreader` folder.
 3. Copy the unzipped **`patches`** folder into **`koreader`**. If `patches` already exists, open both `patches` folders and copy the **two items inside**. When updating, replace only the MangaPill files.
 4. Eject your Kindle, restart KOReader and connect to Wi-Fi.
@@ -55,7 +55,7 @@ The small box in the top-right corner shows the **total chapter count** on a ser
 
 ## Quick tips
 
-- **Just reading?** Choose **Read now** for a temporary copy.
+- **Just reading?** Choose **Read now** for a temporary copy. Version 0.4.1 reuses the image connection when possible. The whole chapter still loads before it opens.
 - **Download interrupted?** Press and hold the series cover → **Download → Resume missing chapters**. Saved chapters are skipped.
 - **Want updates?** Press and hold a series cover → **Follow**. Add the **New chapters** shelf and pull down to refresh.
 

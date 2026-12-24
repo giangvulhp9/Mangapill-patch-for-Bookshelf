@@ -7,11 +7,15 @@ return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, install
     local spec = { api=1, spines=true, own_series=true, remote_prefix=prefix }
     local series, lists, pending, failed, covers = {}, {}, {}, {}, {}
     local changedPending
-    local function changed()
-        if changedPending then return end
-        changedPending = true
-        UI:scheduleIn(0.4, function()
-            changedPending = false
+    local function changed(foreground)
+        -- Coalesce cover/badge updates, but deliver a requested list on
+        -- the next UI tick even if a background repaint was scheduled.
+        if changedPending and (not foreground or changedPending.foreground) then return end
+        local update = {foreground=foreground}
+        changedPending = update
+        UI:scheduleIn(foreground and 0 or 0.4, function()
+            if changedPending ~= update then return end
+            changedPending = nil
             local bs = require("pluginloader"):getPluginInstance("bookshelf")
             if bs and bs.sourceChanged then bs:sourceChanged("mangapill") end
         end)
@@ -52,11 +56,11 @@ return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, install
     local function request(key, work, cb, force, low)
         if pending[key] or (failed[key] and not force) then return false end
         pending[key], failed[key] = true, nil
-        W.submit(key, work, function(data, err)
+        W.submit(key, work, function(data, err, background)
             pending[key], failed[key] = nil, err
             local ok, why = pcall(cb, data, err)
             if not ok then failed[key] = tostring(why); notice(why) end
-            changed()
+            changed(not background)
         end,nil,low)
         return true
     end
@@ -69,6 +73,7 @@ return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, install
         local key = "series:" .. m.id
         -- A tap, follow or download during a badge lookup shares the request.
         if pending[key] then
+            if not low then W.promote(key) end
             if done then table.insert(listeners[key],done) end
             return
         end

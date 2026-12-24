@@ -145,15 +145,17 @@ return function(cache)
     function S.locate(m, ch, inventory)
         local entry = S.find(ch.key)
         if entry and entry.keep then return entry end
-        local path = (inventory or S.inventory())[ch.key]
+        inventory = inventory or S.inventory()
+        local path = inventory[ch.key]
         if path and lfs.attributes(path,"mode") == "file" then
-            return {path=path, keep=true, recovered=true}
+            return {path=path, keep=true, recovered=true}, inventory
         end
-        if entry then return entry end
+        if entry then return entry, inventory end
         local temp = temporary(ch.key)
         if lfs.attributes(temp,"mode") == "file" then
-            return {path=temp, keep=false, recovered=true}
+            return {path=temp, keep=false, recovered=true}, inventory
         end
+        return nil, inventory
     end
     function S.keep(m, ch, path, keep)
         local attr = assert(lfs.attributes(path))

@@ -8,11 +8,60 @@ return function(P, cache)
     local W = {}
     local site = "https://mangapill.com"
     local MB = 1024 * 1024
-    local function request(url, max)
+    -- LuaSocket's high-level request closes the socket after every GET.
+    -- Keep one LuaSec connection for the validated images of this chapter
+    -- only. Leave proxy handling and older builds on the original path.
+    local function pageSession()
+        local http = require("socket.http")
+        if http.PROXY or type(http.open) ~= "function" then return end
+        local ok, https = pcall(require, "ssl.https")
+        if not ok or type(https) ~= "table" or type(https.tcp) ~= "function" then return end
+        local socketOK, socket = pcall(require, "socket")
+        if not socketOK or type(socket) ~= "table" or type(socket.protect) ~= "function" then return end
+        local conn, host
+        local function close()
+            if conn then pcall(conn.close, conn); conn = nil end
+        end
+        local send = socket.protect(function(path, headers)
+            conn:sendrequestline("GET", path)
+            conn:sendheaders(headers)
+            return conn:receivestatusline()
+        end)
+        local get = socket.protect(function(req, max)
+            local origin, path = req.url:match("^https://([^/]+)(/.*)$")
+            if host ~= origin then close(); host = origin end
+            local headers = req.headers
+            headers.host, headers.connection = host, "keep-alive"
+            local reused = conn ~= nil
+            conn = conn or http.open(host, 443, https.tcp({}))
+            local code, status = send(path, headers)
+            -- An idle peer may have closed between pages. Retry only a
+            -- stale GET with no status, never an HTTP error or partial body.
+            if reused and not code then
+                close()
+                conn = http.open(host, 443, https.tcp({}))
+                code, status = send(path, headers)
+            end
+            if code ~= 200 then return nil, code or status end
+            local response = conn:receiveheaders()
+            local length = response["content-length"]
+            local encoding = response["transfer-encoding"]
+            if length and (encoding or not length:match("^%d+$") or tonumber(length) > max) then
+                return nil, "Invalid or oversized image length"
+            end
+            if encoding and encoding:lower() ~= "chunked" then return nil, "Unsupported transfer encoding" end
+            conn:receivebody(response, req.sink)
+            if not status or not status:match("^HTTP/1%.1 ") or not (length or encoding)
+                or (response.connection or ""):lower():find("close", 1, true) then close() end
+            return 1, code
+        end)
+        return {get=get, close=close}
+    end
+
+    local function request(url, max, session)
         local timeout = require("socketutil")
         local chunks, size = {}, 0
-        timeout:set_timeout(10, 35)
-        local success, code = require("socket.http").request{
+        local req = {
             url=url, redirect=false,
             headers={ ["User-Agent"]="KOReader MangaPill Shelf/0.1", Referer=site.."/",
                 ["Accept-Encoding"]="identity" },
@@ -25,7 +74,11 @@ return function(P, cache)
                 return 1
             end,
         }
+        timeout:set_timeout(10, 35)
+        local get = session and session.get or require("socket.http").request
+        local ok, success, code = pcall(get, req, session and max or nil)
         timeout:reset_timeout()
+        if not ok then error(success) end
         assert(success and code == 200, "MangaPill request failed (" .. tostring(code) .. ")")
         return table.concat(chunks)
     end
@@ -41,9 +94,9 @@ return function(P, cache)
         return P.chapters(request(site .. m.path, 5*MB), m.id)
     end
 
-    local function picture(url, max)
+    local function picture(url, max, session)
         assert(P.image(url), "Unsupported image host")
-        local bytes = request(url, max)
+        local bytes = request(url, max, session)
         return bytes, assert(P.format(bytes), "Unsupported image response")
     end
 
@@ -91,16 +144,19 @@ return function(P, cache)
             assert(zip:addFileFromMemory(name, bytes), "CBZ write failed. Check free space.")
             sizes[name] = #bytes
         end
+        local session
         local ok, err = pcall(function()
             zip:setZipCompression("store")
             add("ComicInfo.xml", P.comicInfo(m, ch))
+            if #pages > 1 then session = pageSession() end
             for i, url in ipairs(pages) do
-                local bytes, ext = picture(url, 12*MB)
+                local bytes, ext = picture(url, 12*MB, session)
                 add(string.format("%04d.%s", i, ext), bytes)
                 if report then report(i,#pages) end
                 if i % 4 == 0 then collectgarbage("collect") end
             end
         end)
+        if session then session.close() end
         zip:close()
         if not ok then error(err) end
         -- Writer:close doesn't return a result. Reopen before publishing.
@@ -142,11 +198,11 @@ return function(P, cache)
         local function complete(result, err)
             current, pending[job.key] = nil, nil
             for _, cb in ipairs(job.callbacks) do
-                local ok, why = pcall(cb, result, err)
+                local ok, why = pcall(cb, result, err, job.low)
                 if not ok then require("logger").warn("MangaPill callback", why) end
             end
             if job.stage then os.remove(job.stage) end
-            UI:scheduleIn(0.15, run)
+            if queue[1] then UI:scheduleIn(queue[1].low and 0.15 or 0, run) end
         end
         if job.stage and lfs.attributes(job.stage) then
             job.stage = nil
@@ -171,13 +227,14 @@ return function(P, cache)
         if not pid then return complete(nil, "KOReader could not start background work") end
         job.pid,job.fd = pid,fd
         if job.progress then pcall(job.progress,0) end
-        local start = os.time()
+        local start, polls = os.time(), 0
         local function poll()
             if stopped then return end
             if job.fd then pcall(readProgress,job) end
             if not ffiutil.isSubProcessDone(pid) then
                 if os.time()-start > job.timeout then W.cancel(job.key) end
-                UI:scheduleIn(0.25, poll)
+                polls = polls + 1
+                UI:scheduleIn(not job.low and polls < 5 and 0.1 or 0.25, poll)
                 return
             end
             closePipe(job)
@@ -190,7 +247,7 @@ return function(P, cache)
             end
             complete(decoded.result, decoded.error)
         end
-        UI:scheduleIn(0.25, poll)
+        UI:scheduleIn(job.low and 0.25 or 0.1, poll)
     end
 
     function W.pause()
@@ -213,13 +270,30 @@ return function(P, cache)
         end
     end
 
+    -- A series badge may already have queued the listing a user just
+    -- opened. Move it ahead of background art, without a second request.
+    function W.promote(key)
+        local job = pending[key]
+        if not job or not job.low then return end
+        job.low = false
+        if job == current then return end
+        for i, entry in ipairs(queue) do
+            if entry == job then
+                table.remove(queue, i)
+                table.insert(queue, 1, job)
+                break
+            end
+        end
+    end
+
     function W.submit(key, work, cb, stage, low, timeout, progress)
         local old = pending[key]
         if old then
+            if not low then W.promote(key) end
             old.callbacks[#old.callbacks+1] = cb
             return
         end
-        local job = { key=key, work=work, callbacks={cb}, progress=progress, stage=stage, timeout=timeout or 50 }
+        local job = { key=key, work=work, callbacks={cb}, progress=progress, stage=stage, low=low, timeout=timeout or 50 }
         pending[key] = job
         table.insert(queue, low and #queue+1 or 1, job)
         run()

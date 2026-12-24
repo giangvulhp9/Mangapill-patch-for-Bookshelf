@@ -1,4 +1,4 @@
-# MangaPill shelf for Bookshelf · 0.4.0 preview
+# MangaPill shelf for Bookshelf · 0.4.1 preview
 
 A KOReader user patch. It registers an independent Bookshelf source named **MangaPill**. It does not install another plugin, require Rakuyomi, replace MangaDex, or use a MangaDex or MangaPill account.
 
@@ -11,6 +11,12 @@ A KOReader user patch. It registers an independent Bookshelf source named **Mang
 5. Long-press a series and choose **Follow**. Add separate **Following**, **New chapters**, or **Downloads** shelves with the same source picker. Pull down on Following or New chapters to check for updates. The update count uses the newest chapter at follow time or the last acknowledgement saved in an earlier version. This is independent of KOReader's book progress.
 
 **Upgrading from an earlier preview** — Exit KOReader and merge the new **patches** folder as in step 2. Update the MangaPill loader and its nine modules together. Keep your existing settings, cache and downloads. Your shelves carry over.
+
+## Faster online reading in 0.4.1
+
+- **Read now** and saved downloads reuse one HTTPS connection for pages in the same chapter when the server allows it. The patch still downloads one image at a time, verifies the complete CBZ and then opens it. It does not prefetch other chapters or change image quality.
+- If the server closes an idle connection, the patch can reconnect once before receiving a response. It does not retry HTTP errors or interrupted image bodies. Proxies and builds without the required LuaSocket/LuaSec APIs use the previous download path.
+- Opening a series moves its pending chapter-list lookup ahead of queued covers. Search results and requested chapter lists display without waiting for the background cover refresh timer. Individual chapters also avoid repeated folder scans and, on supported builds, a separate network check on the UI thread.
 
 ## Cover numbers
 
@@ -75,4 +81,6 @@ Long-press an older recognized series on Home and choose **Find on MangaPill**. 
 
 Run `python tests/mangapill.py` from the repository root with Python and `lupa==2.9`. This uses LuaJIT and simulated KOReader widgets, networking, process scheduling and archive APIs. It checks registration, search, local follows, update counts, image failures, CBZ metadata, offline reopening, cache protection, chapter selection, duplicate uploads, overlapping transfers, two- and three-value storage reports, failed checks, low storage during a download, cancellation and restart recovery. The tests count image requests and verify that repeating a completed series fetches no additional pages. Storage tests cover all three sources with disposable files, confirmation, changed files, open chapters, out-of-folder entries, volumes, retained completion and the MangaPill search shortcut. It also checks cover placement, fractional numbering, shared lookups, page progress updates and time estimates. The test suite does not contact MangaPill.
 
-Desktop checks also exercised the parser against public HTML and checked the response headers for sample images. No physical Kindle or full live chapter download was tested. Test a small batch on your device first.
+The suite also runs `tests/page_session.lua`. It checks a simulated 20-page chapter on one connection, page contents, connection closure and recovery, proxy and older-build fallback, HTTP errors, size limits and interrupted bodies. Other checks cover foreground queue priority, folder scan counts and rechecking for downloads after a Wi-Fi prompt.
+
+Desktop checks confirmed that the image server supports HTTP/1.1 connection reuse on sample covers. No physical Kindle or full live chapter download was tested. Test a small batch on your device first.

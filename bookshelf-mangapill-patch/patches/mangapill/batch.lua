@@ -76,11 +76,14 @@ return function(W, S, pending, changed, menu, notice, P)
     function B.single(book, ctx, keep)
         local m, ch = book.mp, book.mp_chapter
         local key = "book:" .. ch.key
+        -- Share one directory scan within this tap, never across a Wi-Fi
+        -- prompt or confirmation where files may have changed.
+        local old, inventory = S.locate(m,ch)
         local function start()
             if pending[key] then notice("Chapter already queued"); return end
             safe(function()
                 local job={manga=m,items={ch},index=1}
-                acquire(m,ch,keep,nil,job,function(kind,path)
+                acquire(m,ch,keep,inventory,job,function(kind,path)
                     P.close(job)
                     if not kind then notice(path)
                     elseif not keep and ctx.open and UI:isWidgetShown(ctx.widget)
@@ -96,13 +99,15 @@ return function(W, S, pending, changed, menu, notice, P)
                 end
             end, notice)
         end
-        if S.locate(m,ch) then start(); return end
+        if old then start(); return end
         local function online()
             if transfers[transferKey(m,ch)] then notice("Chapter already queued"); return end
-            if not S.locate(m,ch) and tonumber(ch.number) then
+            if not inventory then old, inventory = S.locate(m,ch) end
+            if not old and tonumber(ch.number) then
                 for id, e in pairs(S.files) do
                     if id ~= ch.key and e.manga.id == m.id and identity(e.chapter) == identity(ch)
                         and S.find(id) then
+                        inventory = nil
                         confirm(ch.label.." already has a local copy. Download another edition?",
                             "Download another edition",start)
                         return
@@ -111,7 +116,11 @@ return function(W, S, pending, changed, menu, notice, P)
             end
             start()
         end
-        Network:runWhenOnline(online)
+        -- Let the worker resolve the actual site. runWhenOnline also
+        -- performs a separate DNS probe on the Kindle's UI thread.
+        if Network.runWhenConnected then Network:runWhenConnected(online)
+        else Network:runWhenOnline(online) end
+        inventory = nil
     end
 
     -- MangaPill sometimes lists multiple groups for one chapter. Prefer an
