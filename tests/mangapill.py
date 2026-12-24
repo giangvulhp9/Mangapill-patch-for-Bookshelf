@@ -657,6 +657,24 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         assert(forgotten[vol] and not attributes(vol) and attributes(c4) and attributes(unrelated) and attributes(outside))
         bs.ui.mangapill_events:onExit()
     end
+    function readerTests()
+        -- Fresh patch session and data directory, reusing the network,
+        -- archive and asynchronous KOReader fixtures above.
+        resetHome()
+        extra=upload(5,5)..upload(45,4.5)..upload(44,4)..upload(4,4)
+        updates=true
+        issued={}
+        dofile(patch_dir.."/2-bookshelf-mangapill.lua")
+        dofile("tests/reader.lua")({
+            bs=bs, register=hook, drain=drain, click=click, issued=issued,
+            tick=function() table.remove(later,1)() end,
+            dialog=function() return dialog end, calls=function() return calls end,
+            bad=function(flag) bad=flag end,
+            spec=function() return spec end,
+            chapters=function() return fetch({},results[1].drill) end,
+            more=function() extra=upload(6,6)..extra end,
+        })
+    end
     """)
     files = list((Path(tmp) / "MangaPill").glob("*.cbz"))
     with ZipFile(Path(tmp) / "session.cbz") as archive:
@@ -671,4 +689,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         assert b"<Series>A &amp; B</Series>" in archive.read("ComicInfo.xml")
         assert b"<Number>2.5</Number>" in archive.read("ComicInfo.xml")
     env.storageTests()
+    env.root = (Path(tmp) / "reader").resolve().as_posix()
+    env.readerTests()
+    assert not list(Path(tmp).rglob("*.part"))
     print("PASS", lua.eval("jit.version"), "registration, search, updates, CBZ, offline, cache safety, batches, resume, deduplication, storage, cover badges and download progress")

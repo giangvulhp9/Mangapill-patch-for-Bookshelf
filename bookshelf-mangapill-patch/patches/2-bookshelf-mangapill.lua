@@ -2,7 +2,7 @@
 local patch = require("userpatch")
 local logger = require("logger")
 local root = require("datastorage"):getPatchesDir() .. "/mangapill/"
-local spec, worker, store
+local spec, worker, store, bindReader
 if type(patch.registerPatchPluginFunc) ~= "function" then
     logger.warn("MangaPill: KOReader user patch hook unavailable")
     return
@@ -21,9 +21,9 @@ local function register()
         assert(require("util").makePath(cache))
         worker = dofile(root .. "worker.lua")(parser, cache)
         store = dofile(root .. "store.lua")(cache)
-        spec = dofile(root .. "source.lua")(worker, store, dofile(root .. "batch.lua"),
+        spec, bindReader = dofile(root .. "source.lua")(worker, store, dofile(root .. "batch.lua"),
             dofile(root .. "library.lua"), dofile(root .. "storage.lua"), dofile(root .. "progress.lua"),
-            dofile(root .. "badges.lua"))
+            dofile(root .. "badges.lua"), dofile(root .. "reader.lua"))
     end
     local ok, reason = bs:registerSource("mangapill", spec)
     if not ok then logger.warn("MangaPill registration failed", reason) end
@@ -42,6 +42,7 @@ local function register()
             onPowerOff=worker.shutdown, onReboot=worker.shutdown,
         }
         bs.ui:registerModule("mangapill_events", listener)
+        if bs.ui.document then bindReader(bs.ui, listener) end
     end
 end
 

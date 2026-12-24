@@ -1,20 +1,30 @@
-# MangaPill shelf for Bookshelf · 0.4.1 preview
+# MangaPill shelf for Bookshelf · 0.5.0 preview
 
 A KOReader user patch. It registers an independent Bookshelf source named **MangaPill**. It does not install another plugin, require Rakuyomi, replace MangaDex, or use a MangaDex or MangaPill account.
 
 ## Install on Kindle
 
 1. Use a KOReader build with user patches enabled and Bookshelf with Shelf Source API v1. This preview targets Bookshelf 6.9.0. Back up your settings before testing.
-2. Exit KOReader. Open the patch ZIP. Merge the included **patches** folder into **koreader/**. Keep all existing unrelated patches. The two relevant paths are `koreader/patches/2-bookshelf-mangapill.lua` and `koreader/patches/mangapill/` containing nine Lua files including `badges.lua` and `progress.lua`. Avoid a second nested patches folder.
+2. Exit KOReader. Open the patch ZIP. Merge the included **patches** folder into **koreader/**. Keep all existing unrelated patches. The two relevant paths are `koreader/patches/2-bookshelf-mangapill.lua` and `koreader/patches/mangapill/` containing ten Lua files including the new `reader.lua`. Avoid a second nested patches folder.
 3. Restart KOReader, connect Wi-Fi and open Bookshelf. Add a shelf, choose **Source / grouping → MangaPill → Recent chapters**. Use the shelf’s search icon to search MangaPill. Try **One Piece** or another title you know. The shelf uses the existing Bookshelf layout. Series boxes can show members after loading a series.
 4. Tap a series to see its chapter list, newest first. Use Bookshelf's normal open gesture for a chapter. Use **Read now** for a temporary CBZ or **Download this chapter** for a permanent one. Check that the correct file opens, pages are in order and reopening resumes properly. Only access and save content you are authorized to use.
 5. Long-press a series and choose **Follow**. Add separate **Following**, **New chapters**, or **Downloads** shelves with the same source picker. Pull down on Following or New chapters to check for updates. The update count uses the newest chapter at follow time or the last acknowledgement saved in an earlier version. This is independent of KOReader's book progress.
 
-**Upgrading from an earlier preview** — Exit KOReader and merge the new **patches** folder as in step 2. Update the MangaPill loader and its nine modules together. Keep your existing settings, cache and downloads. Your shelves carry over.
+**Upgrading from an earlier preview** — Exit KOReader and merge the new **patches** folder as in step 2. Update the MangaPill loader and its ten modules together. Keep your existing settings, cache and downloads. Your shelves carry over.
 
-## Faster online reading in 0.4.1
+## Chapter navigation and read-ahead in 0.5.0
 
-- **Read now** and saved downloads reuse one HTTPS connection for pages in the same chapter when the server allows it. The patch still downloads one image at a time, verifies the complete CBZ and then opens it. It does not prefetch other chapters or change image quality.
+Turn forward **past the final page** of a MangaPill chapter. Instead of **Book status** or **Open next file**, choose **Next chapter**, **Previous chapter** or **Close chapter**. Tap outside to stay on the last page. The patch follows the series listing, not alphabetical filenames. Alternate uploads of a chapter number count once. At the start or end of the list, only available directions appear. Use **Refresh chapter list** to check for new releases.
+
+**Read now** prepares the first chapter, then tries to cache just the next one while you read. It does not turn Wi-Fi on, start a new batch, or keep fetching chapters until you open another one. It reuses saved and temporary copies. Opening a permanent download directly does not start read-ahead. Choosing a missing chapter requires Wi-Fi.
+
+If you finish early, **Next chapter** waits for the same transfer instead of downloading twice. Choose **Stay here** to prevent the automatic switch. If read-ahead failed, selecting **Next chapter** tries again. The current chapter stays open until the other file is ready. Read-ahead uses the same storage checks and 100 MiB cache target. If the open chapter and its successor together exceed the target, cleanup runs again after closing or switching.
+
+**All CBZ files**, including those outside MangaPill, get **Fit: Full** and **View mode: Page** once on first open after updating. This replaces previous view settings once, not reading progress. Later manual view changes stick for that file. Other formats and non-MangaPill end menus are unchanged.
+
+## Network performance
+
+- **Read now** and saved downloads reuse one HTTPS connection for pages in the same chapter when the server allows it. The patch downloads one image at a time, verifies the complete CBZ and then opens it without changing image quality.
 - If the server closes an idle connection, the patch can reconnect once before receiving a response. It does not retry HTTP errors or interrupted image bodies. Proxies and builds without the required LuaSocket/LuaSec APIs use the previous download path.
 - Opening a series moves its pending chapter-list lookup ahead of queued covers. Search results and requested chapter lists display without waiting for the background cover refresh timer. Individual chapters also avoid repeated folder scans and, on supported builds, a separate network check on the UI thread.
 
@@ -83,4 +93,6 @@ Run `python tests/mangapill.py` from the repository root with Python and `lupa==
 
 The suite also runs `tests/page_session.lua`. It checks a simulated 20-page chapter on one connection, page contents, connection closure and recovery, proxy and older-build fallback, HTTP errors, size limits and interrupted bodies. Other checks cover foreground queue priority, folder scan counts and rechecking for downloads after a Wi-Fi prompt.
 
-Desktop checks confirmed that the image server supports HTTP/1.1 connection reuse on sample covers. No physical Kindle or full live chapter download was tested. Test a small batch on your device first.
+The reader simulation in `tests/reader.lua` checks chapter order, offline use, opening a saved chapter, one-chapter read-ahead, switching during a transfer, dismissal, failed requests, cleanup, CBZ defaults and unrelated files.
+
+Desktop checks confirmed that the image server supports HTTP/1.1 connection reuse on sample covers. No physical Kindle or full live chapter download was tested. On device, try **Read now** in the middle of a series, turn past the last page, then try each direction. Confirm that a regular CBZ still uses the native end menu.

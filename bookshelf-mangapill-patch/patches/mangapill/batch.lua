@@ -11,6 +11,7 @@ return function(W, S, pending, changed, menu, notice, P)
         local n = tonumber(ch.number)
         return n and ("n:"..n) or ch.key
     end
+    B.identity = identity
     local function transferKey(m, ch)
         return m.id .. ":" .. identity(ch)
     end
@@ -48,24 +49,63 @@ return function(W, S, pending, changed, menu, notice, P)
         local transfer = transferKey(m,ch)
         assert(not pending[key] and not transfers[transfer], "Chapter already queued")
         local part = dest .. ".part"
-        pending[key], transfers[transfer] = true, true
+        local flight = {key=key, readers={}}
+        pending[key], transfers[transfer] = true, flight
+        local function finish(kind, value)
+            pending[key], transfers[transfer] = nil, nil
+            changed()
+            for _, reader in ipairs(flight.readers) do
+                local ok, why = pcall(reader, kind, value)
+                if not ok then require("logger").warn("MangaPill chapter switch", why) end
+            end
+            done(kind, value)
+        end
         W.submit(key, function(report)
             -- A queued job may start after another action has completed.
             assert(not lfs.attributes(dest), "File appeared before download. Retry to recheck.")
             return W.archive(m,ch,part,keep and 256*1024*1024 or S.limit,report)
         end, function(result,err)
-            pending[key], transfers[transfer] = nil, nil
-            changed()
-            if not result then done(nil,err); return end
-            safe(function()
+            if not result then finish(nil,err); return end
+            local ok, why = pcall(function()
                 assert(not lfs.attributes(dest), "Destination appeared during download")
                 assert(os.rename(part,dest))
                 S.keep(m,ch,dest,keep)
                 if not keep then S.trim(dest) end
-                done("saved",dest)
-            end, function(why) done(nil,why) end)
-        end, part, false, 600, function(percent) P.page(job,percent) end)
-        changed()
+            end)
+            if ok then finish("saved",dest) else finish(nil,tostring(why)) end
+        end, part, job.ahead and "ahead" or false, 600, function(percent) P.page(job,percent) end)
+        if not job.ahead then changed() end
+    end
+
+    -- A reader can join the exact transfer already fetching this chapter
+    -- (including a batch or a different upload of the same number). Only
+    -- the owner of speculative work gets a cancellation handle.
+    function B.readChapter(m, ch, ahead, done)
+        local id = transferKey(m,ch)
+        local flight = transfers[id]
+        if flight then
+            if not ahead then
+                table.insert(flight.readers, done)
+                W.promote(flight.key)
+            end
+            return
+        end
+        if ahead and active then return end
+        local entry = S.find(ch.key)
+        if entry then done("existing",entry.path); return end
+        local old, inventory = S.locate(m,ch)
+        if not old and not Network:isConnected() then
+            done(nil,"Connect Wi-Fi to load "..ch.label..".")
+            return
+        end
+        local job = {manga=m, items={ch}, index=1, ahead=ahead}
+        acquire(m,ch,false,inventory,job,done)
+        local owned = transfers[id]
+        if owned then
+            return function()
+                if transfers[id] == owned then W.cancel(owned.key) end
+            end
+        end
     end
 
     local function confirm(title, label, fn)

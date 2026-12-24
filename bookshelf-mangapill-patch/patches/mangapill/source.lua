@@ -1,4 +1,4 @@
-return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, installBadges)
+return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, installBadges, makeReader)
     local UI = require("ui/uimanager")
     local lfs = require("libs/libkoreader-lfs")
     local Network = require("ui/network/manager")
@@ -41,6 +41,7 @@ return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, install
             if not chosen and cancel then cancel() end
         end
         UI:show(d)
+        return d
     end
     local batch = makeBatch(W,S,pending,changed,menu,notice,makeProgress(menu))
     local storage = makeStorage(makeLibrary(S,pending),menu,notice,changed,batch.input)
@@ -390,10 +391,8 @@ return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, install
     end
 
     function spec.local_detail(book, ctx)
-        local key = book.filepath:match("/read%-(%d+%-%d+)%.cbz$")
-            or book.filepath:match("%[(%d+%-%d+)%]%.cbz$")
-        local entry = key and S.find(key)
-        if not entry or entry.path ~= book.filepath then return end
+        local entry = S.byPath(book.filepath)
+        if not entry then return end
         return spec.detail({mp=entry.manga,mp_chapter=entry.chapter},ctx)
     end
 
@@ -447,5 +446,5 @@ return function(W, S, makeBatch, makeLibrary, makeStorage, makeProgress, install
     function spec.shelf_name(src) return "MangaPill · " .. (names[src.list] or names.latest) end
     function spec.label() return "MangaPill" end
     function spec.available() return true end
-    return spec
+    return spec, makeReader(S, batch, chapters, loadSeries, menu, notice)
 end

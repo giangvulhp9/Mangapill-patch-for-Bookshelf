@@ -295,7 +295,14 @@ return function(P, cache)
         end
         local job = { key=key, work=work, callbacks={cb}, progress=progress, stage=stage, low=low, timeout=timeout or 50 }
         pending[key] = job
-        table.insert(queue, low and #queue+1 or 1, job)
+        local position = low and #queue+1 or 1
+        if low == "ahead" then
+            -- Read-ahead can pass queued cover/badge jobs, not user actions.
+            for i, entry in ipairs(queue) do
+                if entry.low then position = i; break end
+            end
+        end
+        table.insert(queue, position, job)
         run()
     end
 

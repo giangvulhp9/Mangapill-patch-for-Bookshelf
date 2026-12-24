@@ -129,6 +129,11 @@ return function(cache)
         local entry = state.files[key]
         if entry and lfs.attributes(entry.path, "mode") == "file" then return entry end
     end
+    function S.byPath(path)
+        local key = path:match("/read%-(%d+%-%d+)%.cbz$") or path:match("%[(%d+%-%d+)%]%.cbz$")
+        local entry = key and S.find(key)
+        if entry and entry.path == path then return entry end
+    end
     -- Recover downloads that landed before an interrupted index write. Only
     -- consider this patch's ID suffix in its download directory. Never claim
     -- an untracked temporary file for automatic cleanup.
@@ -191,6 +196,9 @@ return function(cache)
                 changed = true
             end
         end
+        -- The open chapter and its successor can together exceed the target.
+        -- Retry after a reader switch when the old file is no longer in use.
+        S.overLimit = total > S.limit
         if changed then S.save() end
     end
     return S

@@ -4,7 +4,7 @@ Find manga in KOReader and save chapters to read offline. You’ll need **KORead
 
 ## 1. Install or update
 
-1. [Download MangaPill v0.4.1](./bookshelf-mangapill-patch-0.4.1.zip). On GitHub, click **Download raw file** (↓), then unzip the file on your computer.
+1. [Download MangaPill v0.5.0](./bookshelf-mangapill-patch-0.5.0.zip). On GitHub, click **Download raw file** (↓), then unzip the file on your computer.
 2. Exit KOReader. Connect your Kindle by USB and open its `koreader` folder.
 3. Copy the unzipped **`patches`** folder into **`koreader`**. If `patches` already exists, open both `patches` folders and copy the **two items inside**. When updating, replace only the MangaPill files.
 4. Eject your Kindle, restart KOReader and connect to Wi-Fi.
@@ -21,6 +21,7 @@ koreader/
         ├── library.lua
         ├── parser.lua
         ├── progress.lua
+        ├── reader.lua
         ├── source.lua
         ├── storage.lua
         ├── store.lua
@@ -53,9 +54,15 @@ The small box in the top-right corner shows the **total chapter count** on a ser
 
 **Deletion is permanent.** To choose exactly what to remove, go to **Delete options → Select files**, tick the chapters and tap **Review selection**. Check the count before tapping **Delete**.
 
+## Read from chapter to chapter
+
+Choose **Read now**. While you read, MangaPill can load **one chapter ahead** into the temporary cache over Wi-Fi. Turn past the last page to choose **Next chapter**, **Previous chapter** or **Close chapter**. If the next chapter is ready, it opens without another download.
+
+All CBZs start with **Fit: Full** and **View mode: Page** the first time you open them after installing this update. Later changes you make for that file are remembered.
+
 ## Quick tips
 
-- **Just reading?** Choose **Read now** for a temporary copy. Version 0.4.1 reuses the image connection when possible. The whole chapter still loads before it opens.
+- **Reading offline?** Opening a saved chapter directly from Downloads does not start automatic read-ahead.
 - **Download interrupted?** Press and hold the series cover → **Download → Resume missing chapters**. Saved chapters are skipped.
 - **Want updates?** Press and hold a series cover → **Follow**. Add the **New chapters** shelf and pull down to refresh.
 
